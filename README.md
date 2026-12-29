@@ -1,0 +1,66 @@
+# Agent27
+
+Harness CLI de agente de código para la terminal: un agente que lee y edita archivos, ejecuta comandos y propone cambios sobre un repositorio, con el humano en el loop.
+
+> **Estado:** el shell visual y el sistema de estilo están terminados. La interfaz muestra una **demo sintética** (etiquetada como tal en la barra de estado); el loop real del agente sobre `rig`, el proveedor/modelo y la persistencia de sesiones están todavía por conectar.
+
+![Pantalla principal de Agent27: conversación y diff, actividad y estado simultáneos (datos sintéticos, ES, truecolor, 120×40)](docs/screenshot.png)
+
+*Captura de verificación del build actual (datos sintéticos, español, truecolor, 120×40). Muestra los tres paneles a la vez: conversación con el diff pendiente, actividad agregada con sparkline de token/s y estado con latencia y campos.*
+
+## Qué muestra
+
+La pantalla principal sigue el principio de **todo a la vez**: no hay que cambiar de vista para supervisar al agente.
+
+- **Conversación** — transcripción de turnos y herramientas con su objeto (`Cargo.toml`, `src/theme.rs`, `.`), más el **diff propuesto** dibujado como gráfico de datos (range-frame de Tufte con escala global compartida entre archivos + snippet unificado) y el prompt `[y/n]` de aprobación.
+- **Actividad** — agregado por herramienta (`×` por cuenta y estado dominante) y sparkline de token/s con **onset** marcado y readout numérico en vivo.
+- **Estado** — sparkline de latencia con onset y readout, más campos no redundantes (modelo, hash del diff, branch/diffstat, aprobaciones pendientes).
+
+Cada panel hace un trabajo distinto: nada se espeja entre conversación, actividad y estado.
+
+## Diseño
+
+**«Tinta de datos»**: la pantalla se lee como una página de datos de Tufte sobre papel pizarra oscuro (`#14171a`) con tinta clara (`#e8e6e1`) y **un solo acento medido** (`#d8553c`). El éxito no usa un segundo color: se lee por glifo, palabra y peso (`✓ listo` / `done`); pendiente, error y curso llevan el acento. Los paneles inactivos se desaturan y el activo enciende su marca `●`, su header y su sparkline. No hay sombras, radios ni animaciones: cada cambio de estado es un solo salto de redraw.
+
+- Documentación del sistema: [`DESIGN.md`](DESIGN.md).
+- Verdades del producto y supuestos: [`PRODUCT.md`](PRODUCT.md).
+- El contrato de la superficie principal (`.impeccable/surfaces/src-main-rs.md`), el sidecar (`.impeccable/design.json`) y las capturas de verificación (`.impeccable/review/`) viven bajo `.impeccable/`, que está en `.gitignore`: ajustá esa regla si querés versionarlos también.
+
+## Requisitos
+
+- Rust (edition 2024) y Cargo.
+- Terminal de **mínimo 80×24**, monoespaciada, con soporte de box-drawing.
+- Operación 100 % teclado; no se usa el mouse.
+- Truecolor con degradación segura a **256 colores** y **monocromo**: el estado siempre se sostiene en glifos, palabras y peso, sin depender del color.
+
+## Uso
+
+```bash
+cargo run                       # TUI interactiva (español, profundidad detectada)
+cargo run -- --lang en          # interfaz en inglés
+cargo run -- --depth 256        # forzar fallback xterm-256 (tmux/SSH)
+cargo run -- --depth mono       # monocromo: estado por glifo + palabra + peso
+./target/debug/agent27 --capture .impeccable/review   # banco de capturas SVG + TXT
+```
+
+La detección automática respeta `NO_COLOR` → monocromo y `COLORTERM=truecolor|24bit` → truecolor; en cualquier otro caso cae a 256 colores, para no asumir truecolor en `tmux` o `SSH`.
+
+El banco de capturas genera los tamaños de verificación **80×24**, **120×40** y **200×60**, en ES y EN, en truecolor/256/mono, más tres capturas de foco. Los PNG de revisión se rasterizan desde esos SVG (por ejemplo con `rsvg-convert`).
+
+## Controles
+
+| Tecla | Acción |
+| --- | --- |
+| `y` / `n` | Aprobar o rechazar el diff pendiente. Solo actúa cuando hay una aprobación pendiente y el campo de entrada está vacío; si estás escribiendo, `y` y `n` son letras. |
+| `Enter` | Enviar el texto compuesto como un turno nuevo del usuario. |
+| `Tab` | Mover el foco entre Conversación, Actividad y Estado. |
+| `PageUp` / `PageDown` | Desplazar la conversación en bloques de 3 líneas (abre anclada al fondo, con el diff visible). |
+| `Backspace` | Borrar un carácter del campo de entrada. |
+| `q` | Salir, solo cuando no estás componiendo texto. |
+| `Ctrl+C` | Salir siempre. |
+
+## Alcance y pendientes
+
+Hoy implementado: el shell multi-panel bilingüe, la paleta con degradación de profundidad, los componentes de medición (sparkline con onset, diffstat de escala compartida), la aprobación contextual, la composición de turnos y el banco de capturas.
+
+Sin decidir o por implementar: proveedor y modelo vía `rig`, persistencia de sesiones, política de aprobación de herramientas real y conexión del loop de agente a la `App`.
