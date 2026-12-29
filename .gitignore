@@ -1,1 +1,5 @@
 /target
+.agents/
+.codex/
+.impeccable/
+skills-lock.json
