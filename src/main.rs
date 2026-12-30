@@ -2,10 +2,10 @@
 //!
 //! Este binario entrega el sistema de estilo "Tinta de datos" y el shell
 //! multi-panel de la pantalla principal. La lógica del agente (rig) se enchufa
-//! sobre `App`; los datos actuales son una demo sintética etiquetada.
+//! sobre `App`; los datos actuales son una demo sintética bilingüe etiquetada.
 //!
 //! Uso:
-//!   agent27                      TUI interactivo (ES, truecolor detectado)
+//!   agent27                      TUI interactivo (ES, profundidad detectada)
 //!   agent27 --lang en            interfaz en inglés
 //!   agent27 --depth 256          forzar fallback xterm-256 (tmux/SSH)
 //!   agent27 --depth mono         monocromo (estado por glifo + peso)
@@ -83,14 +83,69 @@ fn depth_name(d: Depth) -> &'static str {
     match d { Depth::TrueColor => "truecolor", Depth::Ansi256 => "256", Depth::Mono => "mono" }
 }
 
+/// Restaura la terminal a su estado normal. Se usa tanto en la salida limpia
+/// como en el `Drop` de la guarda y en el hook de pánico, para que ningún `?`
+/// ni panic deje la terminal en raw mode / alternate screen.
+fn restore_terminal() {
+    use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
+    use crossterm::{cursor, execute};
+    use std::io::Write;
+    let _ = disable_raw_mode();
+    let _ = execute!(io::stdout(), LeaveAlternateScreen, cursor::Show);
+    let _ = io::stdout().flush();
+}
+
+/// Guarda RAII: al salir de `run_tui` por cualquier vía (return, `?`, panic con
+/// unwind) restaura la terminal.
+struct TerminalGuard;
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        restore_terminal();
+    }
+}
+
+/// Dispatch de teclas puro sobre `App`, testeable sin terminal. Devuelve `true`
+/// cuando hay que salir. Las letras imprimibles SIEMPRE van al input: aprobar,
+/// rechazar, salir y el scroll usan modificadores (Ctrl) para no chocar con la
+/// escritura.
+fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Char('c') if ctrl => return true,
+        KeyCode::Char('y') if ctrl && app.pending > 0 => app.approve(true),
+        KeyCode::Char('n') if ctrl && app.pending > 0 => app.approve(false),
+        KeyCode::Char('j') if ctrl => app.page_down(),
+        KeyCode::Char('k') if ctrl => app.page_up(),
+        KeyCode::Tab => app.focus = app.focus.next(),
+        KeyCode::PageUp => app.page_up(),
+        KeyCode::PageDown => app.page_down(),
+        KeyCode::Enter => app.submit(),
+        KeyCode::Backspace => { app.input.pop(); }
+        KeyCode::Char(c) if !ctrl && !alt => app.input.push(c),
+        _ => {}
+    }
+    false
+}
+
 fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
-    use crossterm::event::{self, Event, KeyCode, KeyModifiers};
-    use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
+    use crossterm::event::{self, Event};
+    use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen};
     use crossterm::execute;
     use ratatui::backend::CrosstermBackend;
     use ratatui::Terminal;
 
+    // Hook de pánico encadenado: restaura la terminal antes de imprimir el
+    // pánico, y luego delega en el hook anterior.
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_terminal();
+        prev_hook(info);
+    }));
+
     enable_raw_mode()?;
+    let _guard = TerminalGuard;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
@@ -101,27 +156,86 @@ fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
         terminal.draw(|f| app.render(f))?;
         if event::poll(Duration::from_millis(120))? {
             if let Event::Key(key) = event::read()? {
-                let composing = !app.input.is_empty();
-                match key.code {
-                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break Ok(()),
-                    KeyCode::Char('q') if !composing => break Ok(()),
-                    KeyCode::Tab => app.focus = app.focus.next(),
-                    KeyCode::PageUp => app.conv_from_bottom = app.conv_from_bottom.saturating_add(3),
-                    KeyCode::PageDown => app.conv_from_bottom = app.conv_from_bottom.saturating_sub(3),
-                    KeyCode::Enter => app.submit(),
-                    KeyCode::Backspace => { app.input.pop(); }
-                    KeyCode::Char('y') if app.pending > 0 && !composing => app.approve(true),
-                    KeyCode::Char('n') if app.pending > 0 && !composing => app.approve(false),
-                    KeyCode::Char(c) => app.input.push(c),
-                    _ => {}
+                if handle_key(&mut app, key) {
+                    break Ok(());
                 }
             }
         }
         app.tick = app.tick.wrapping_add(1);
     };
 
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(c: char) -> KeyEvent { KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE) }
+    fn ctrl(c: char) -> KeyEvent { KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL) }
+
+    #[test]
+    fn first_letter_never_triggers_shortcuts() {
+        // Con el input vacío, la primera letra de "quiero"/"ya"/"no" debe
+        // escribirse, no salir ni aprobar/rechazar.
+        for c in ['q', 'y', 'n'] {
+            let mut app = App::demo(Lang::Es, Depth::TrueColor);
+            let quit = handle_key(&mut app, key(c));
+            assert!(!quit, "'{c}' no debe salir");
+            assert_eq!(app.input, c.to_string());
+            assert_eq!(app.pending, 1, "'{c}' no debe aprobar/rechazar");
+        }
+    }
+
+    #[test]
+    fn typing_is_always_literal() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        for c in "ya que estás".chars() {
+            handle_key(&mut app, key(c));
+        }
+        assert_eq!(app.input, "ya que estás");
+        assert_eq!(app.pending, 1);
+    }
+
+    #[test]
+    fn ctrl_y_approves_and_ctrl_n_rejects() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        assert!(!handle_key(&mut app, ctrl('y')));
+        assert_eq!(app.pending, 0);
+        assert!(app.turns.iter().any(|t| matches!(t, app::Turn::Resolved { yes: true })));
+
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        handle_key(&mut app, ctrl('n'));
+        assert!(app.turns.iter().any(|t| matches!(t, app::Turn::Resolved { yes: false })));
+    }
+
+    #[test]
+    fn ctrl_c_quits_even_while_composing() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "hola".into();
+        assert!(handle_key(&mut app, ctrl('c')));
+    }
+
+    #[test]
+    fn ctrl_j_k_scroll() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.conv_scroll_max.set(10);
+        handle_key(&mut app, ctrl('k')); // subir
+        assert_eq!(app.conv_from_bottom, 3);
+        handle_key(&mut app, ctrl('j')); // bajar
+        assert_eq!(app.conv_from_bottom, 0);
+    }
+
+    #[test]
+    fn enter_submits_and_tab_cycles_focus() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "hola".into();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.input.is_empty());
+        let f0 = app.focus;
+        handle_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_ne!(app.focus, f0);
+    }
 }

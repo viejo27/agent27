@@ -1,5 +1,5 @@
 //! Estado de la pantalla principal y composición del shell multi-panel.
-//! Los datos de demostración son sintéticos y se etiquetan como tales.
+//! Los datos de demostración son sintéticos, bilingües y se etiquetan como tales.
 //!
 //! Data-ink: cada panel hace un trabajo distinto. La conversación es la
 //! transcripción (eventos con su archivo/comando) + el diff que se aprueba;
@@ -13,6 +13,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
+use std::cell::Cell;
 
 /// Panel con foco. El activo lleva marca ●; los demás van desaturados.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,9 @@ pub enum Turn {
     Agent(String),
     Tool { name: &'static str, object: String, detail: String, state: StateKind },
     Ask,
+    /// La aprobación ya se contestó: el prompt [Ctrl+Y/Ctrl+N] se reemplaza por
+    /// la decisión tomada, para que no quede una pregunta viva en pantalla.
+    Resolved { yes: bool },
 }
 
 /// Una entrada del log de actividad (se agrega por herramienta al mostrar).
@@ -44,14 +48,21 @@ pub struct Tool {
     pub state: StateKind,
 }
 
-/// Textos de interfaz bilingües.
+/// Textos de interfaz bilingües. Nada de español fijo fuera de este bloque.
 pub struct Strings {
     pub conversation: &'static str,
     pub activity: &'static str,
     pub state: &'static str,
     pub synthetic: &'static str,
-    pub hints: &'static str,
+    pub hints_base: &'static str,
+    pub hints_approval: &'static str,
+    pub hints_scroll: &'static str,
     pub approve: &'static str,
+    pub approve_keys: &'static str,
+    pub you: &'static str,
+    pub proposed_diff: &'static str,
+    pub applied: &'static str,
+    pub rejected: &'static str,
     pub model: &'static str,
     pub diff: &'static str,
     pub branch: &'static str,
@@ -66,8 +77,15 @@ pub fn strings(lang: Lang) -> Strings {
             activity: "Actividad",
             state: "Estado",
             synthetic: "sintético",
-            hints: "Ctrl+C salir · Tab panel · y/n aprobar",
+            hints_base: "Ctrl+C salir · Tab",
+            hints_approval: " · Ctrl+Y/N aprobar",
+            hints_scroll: " · Ctrl+J/K scroll",
             approve: "¿Aplico el diff?",
+            approve_keys: "[Ctrl+Y/Ctrl+N]",
+            you: "VOS",
+            proposed_diff: "DIFF PROPUESTO",
+            applied: "aplicado",
+            rejected: "rechazado",
             model: "modelo",
             diff: "diff",
             branch: "branch",
@@ -79,8 +97,15 @@ pub fn strings(lang: Lang) -> Strings {
             activity: "Activity",
             state: "State",
             synthetic: "synthetic",
-            hints: "Ctrl+C quit · Tab panel · y/n approve",
+            hints_base: "Ctrl+C quit · Tab",
+            hints_approval: " · Ctrl+Y/N approve",
+            hints_scroll: " · Ctrl+J/K scroll",
             approve: "Apply the diff?",
+            approve_keys: "[Ctrl+Y/Ctrl+N]",
+            you: "YOU",
+            proposed_diff: "PROPOSED DIFF",
+            applied: "applied",
+            rejected: "rejected",
             model: "model",
             diff: "diff",
             branch: "branch",
@@ -98,8 +123,12 @@ pub struct App {
     pub pending: usize,
     pub tick: usize,
     /// Desplazamiento de la conversación desde el fondo (0 = anclado al fondo,
-    /// lo más reciente y el diff visible). PageUp/PageDown lo mueven.
+    /// lo más reciente y el diff visible). Ctrl+K/PageUp suben, Ctrl+J/PageDown
+    /// bajan.
     pub conv_from_bottom: u16,
+    /// Tope de scroll calculado en el render (total envuelto − viewport). Evita
+    /// pasarse del principio y que luego bajar parezca no responder.
+    pub conv_scroll_max: Cell<usize>,
     pub turns: Vec<Turn>,
     pub activity: Vec<Tool>,
     pub token_spark: Vec<u64>,
@@ -119,8 +148,21 @@ pub struct App {
 }
 
 impl App {
-    /// Demo sintética: el agente propone un theme module y espera aprobación.
+    /// Demo sintética bilingüe: el agente propone un theme module y espera
+    /// aprobación. El contenido de los turnos se genera según el idioma.
     pub fn demo(lang: Lang, depth: Depth) -> Self {
+        let (user, agent1, agent2) = match lang {
+            Lang::Es => (
+                "agregá un theme module con tokens de color y fallback 256",
+                "Creo src/theme.rs con la paleta semántica. Leo el manifest y propongo el diff…",
+                "El token accent cae a 256 colores con el mismo rol semántico.",
+            ),
+            Lang::En => (
+                "add a theme module with color tokens and a 256 fallback",
+                "Creating src/theme.rs with the semantic palette. Reading the manifest and proposing the diff…",
+                "The accent token falls back to 256 colors with the same semantic role.",
+            ),
+        };
         Self {
             lang,
             palette: Palette::new(depth),
@@ -129,13 +171,14 @@ impl App {
             pending: 1,
             tick: 0,
             conv_from_bottom: 0,
+            conv_scroll_max: Cell::new(0),
             turns: vec![
-                Turn::User("agregá un theme module con tokens de color y fallback 256".into()),
-                Turn::Agent("Creo src/theme.rs con la paleta semántica. Leo el manifest y propongo el diff…".into()),
+                Turn::User(user.into()),
+                Turn::Agent(agent1.into()),
                 Turn::Tool { name: "read_file", object: "Cargo.toml".into(), detail: "18ms".into(), state: StateKind::Ok },
-                Turn::Tool { name: "edit", object: "src/theme.rs".into(), detail: "+42 −0".into(), state: StateKind::Pending },
+                Turn::Tool { name: "edit", object: "src/theme.rs".into(), detail: "+42 −1".into(), state: StateKind::Pending },
                 Turn::Tool { name: "cargo check", object: ".".into(), detail: "0 warnings".into(), state: StateKind::Ok },
-                Turn::Agent("El token accent cae a 256 colores con el mismo rol semántico.".into()),
+                Turn::Agent(agent2.into()),
                 Turn::Ask,
             ],
             activity: vec![
@@ -171,13 +214,18 @@ impl App {
     }
 
     /// Aprobar/rechazar el diff pendiente: un solo paso de redraw, sin tween.
+    /// El prompt se reemplaza por la decisión y la vista reancla al fondo.
     pub fn approve(&mut self, yes: bool) {
+        let s = strings(self.lang);
+        let detail = if yes { s.applied } else { s.rejected };
         for t in &mut self.turns {
-            if let Turn::Tool { state, detail, .. } = t {
-                if *state == StateKind::Pending {
+            match t {
+                Turn::Tool { state, detail: d, .. } if *state == StateKind::Pending => {
                     *state = if yes { StateKind::Ok } else { StateKind::Error };
-                    *detail = if yes { "aplicado".into() } else { "rechazado".into() };
+                    *d = detail.into();
                 }
+                Turn::Ask => *t = Turn::Resolved { yes },
+                _ => {}
             }
         }
         for t in &mut self.activity {
@@ -186,9 +234,11 @@ impl App {
             }
         }
         self.pending = self.pending.saturating_sub(1);
+        self.conv_from_bottom = 0;
     }
 
-    /// Enter envía el texto compuesto como un turno nuevo del usuario.
+    /// Enter envía el texto compuesto como un turno nuevo del usuario y reancla
+    /// la conversación al fondo para que el turno nuevo se vea.
     pub fn submit(&mut self) {
         if self.input.trim().is_empty() {
             return;
@@ -197,6 +247,18 @@ impl App {
         let ack = strings(self.lang).sent;
         self.turns.push(Turn::User(text));
         self.turns.push(Turn::Agent(format!("{ack}…")));
+        self.conv_from_bottom = 0;
+    }
+
+    /// Subir en la conversación (Ctrl+K / PageUp), con tope en el principio.
+    pub fn page_up(&mut self) {
+        let max = self.conv_scroll_max.get() as u16;
+        self.conv_from_bottom = self.conv_from_bottom.saturating_add(3).min(max);
+    }
+
+    /// Bajar en la conversación (Ctrl+J / PageDown), hacia el fondo.
+    pub fn page_down(&mut self) {
+        self.conv_from_bottom = self.conv_from_bottom.saturating_sub(3);
     }
 
     /// Agregado por herramienta: cuenta + estado dominante (data-ink, no espejo).
@@ -215,17 +277,17 @@ impl App {
 
     fn transcript_lines(&self, s: &Strings) -> Vec<Line<'static>> {
         let p = &self.palette;
-        let who = |t: &str| Line::from(Span::styled(t.to_string(), p.secondary()));
+        let who = |t: String| Line::from(Span::styled(t, p.secondary()));
         let mut lines = Vec::new();
         for turn in &self.turns {
             match turn {
                 Turn::User(text) => {
-                    lines.push(who("VOS · 21:04"));
+                    lines.push(who(format!("{} · 21:04", s.you)));
                     lines.push(Line::from(Span::styled(text.clone(), p.body())));
                     lines.push(Line::from(""));
                 }
                 Turn::Agent(text) => {
-                    lines.push(who("AGENT27"));
+                    lines.push(who("AGENT27".into()));
                     lines.push(Line::from(Span::styled(text.clone(), p.body())));
                     lines.push(Line::from(""));
                 }
@@ -243,8 +305,20 @@ impl App {
                     lines.push(Line::from(""));
                     lines.push(Line::from(vec![
                         Span::styled(format!("{} ", s.approve), p.body()),
-                        Span::styled("[y/n]", p.accent()),
+                        Span::styled(s.approve_keys.to_string(), p.accent()),
                         Span::styled(format!(" {}", crate::theme::GLYPH_STREAM), p.accent()),
+                    ]));
+                }
+                Turn::Resolved { yes } => {
+                    let (glyph, label, style) = if *yes {
+                        (crate::theme::GLYPH_OK, s.applied, p.success())
+                    } else {
+                        (crate::theme::GLYPH_ERR, s.rejected, p.accent())
+                    };
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("{glyph} "), style),
+                        Span::styled(label.to_string(), style),
                     ]));
                 }
             }
@@ -252,11 +326,11 @@ impl App {
         lines
     }
 
-    fn diff_lines(&self, width: u16) -> Vec<Line<'static>> {
+    fn diff_lines(&self, width: u16, s: &Strings) -> Vec<Line<'static>> {
         let p = &self.palette;
         let bar_w = width.saturating_sub(28).clamp(6, 40);
         let scale = self.diff_files.iter().map(|(_, a, r)| a + r).max().unwrap_or(1);
-        let mut lines = vec![Line::from(Span::styled("DIFF PROPUESTO", p.header()))];
+        let mut lines = vec![Line::from(Span::styled(s.proposed_diff.to_string(), p.header()))];
         for (file, add, rem) in &self.diff_files {
             lines.push(widgets::diffstat(file, *add, *rem, bar_w, scale, p));
         }
@@ -314,9 +388,10 @@ impl App {
             let para = widgets::conversation(transcript, p);
             let total = para.line_count(prose.width);
             let vp = prose.height as usize;
+            self.conv_scroll_max.set(total.saturating_sub(vp));
             let pos = total.saturating_sub(vp).saturating_sub(self.conv_from_bottom as usize);
             frame.render_widget(para.scroll((pos as u16, 0)), prose);
-            frame.render_widget(Paragraph::new(self.diff_lines(cols[1].width)), cols[1]);
+            frame.render_widget(Paragraph::new(self.diff_lines(cols[1].width, &s)), cols[1]);
             if total > vp {
                 self.render_scrollbar(frame, sb, total, vp, pos, p);
             }
@@ -327,10 +402,11 @@ impl App {
             let capped = Rect { width: cap, ..prose };
             let mut content = transcript;
             content.push(Line::from(""));
-            content.extend(self.diff_lines(cap));
+            content.extend(self.diff_lines(cap, &s));
             let para = widgets::conversation(content, p);
             let total = para.line_count(cap);
             let vp = capped.height as usize;
+            self.conv_scroll_max.set(total.saturating_sub(vp));
             let pos = total.saturating_sub(vp).saturating_sub(self.conv_from_bottom as usize);
             frame.render_widget(para.scroll((pos as u16, 0)), capped);
             if total > vp {
@@ -380,13 +456,112 @@ impl App {
         let field_style = if state_active { Style::default() } else { p.inactive() };
         frame.render_widget(Paragraph::new(fields).style(field_style), sr[2]);
 
+        // Los hints de aprobación solo se muestran cuando hay algo que aprobar;
+        // el scroll se nombra en terminales anchos (descubribilidad), nunca en el
+        // mínimo 80×24 donde no cabe.
+        let mut hints = s.hints_base.to_string();
+        if self.pending > 0 {
+            hints.push_str(s.hints_approval);
+        }
+        if area.width >= 100 {
+            hints.push_str(s.hints_scroll);
+        }
         frame.render_widget(Paragraph::new(widgets::input_line(&self.input, p)), rows[2]);
         frame.render_widget(
             Paragraph::new(widgets::status_bar(
                 self.branch, self.diffstat, &format!("{}×{}", area.width, area.height),
-                self.lang, s.synthetic, s.hints, p,
+                self.lang, s.synthetic, &hints, p,
             )),
             rows[3],
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn en_strings_are_localized() {
+        let s = strings(Lang::En);
+        assert_eq!(s.you, "YOU");
+        assert_eq!(s.proposed_diff, "PROPOSED DIFF");
+        assert_eq!(s.applied, "applied");
+        assert_eq!(s.rejected, "rejected");
+        assert_eq!(s.approve_keys, "[Ctrl+Y/Ctrl+N]");
+    }
+
+    #[test]
+    fn demo_turns_follow_language() {
+        let es = App::demo(Lang::Es, Depth::TrueColor);
+        let en = App::demo(Lang::En, Depth::TrueColor);
+        assert!(matches!(&es.turns[0], Turn::User(t) if t.starts_with("agregá")));
+        assert!(matches!(&en.turns[0], Turn::User(t) if t.starts_with("add a theme")));
+    }
+
+    #[test]
+    fn approve_resolves_the_prompt() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.approve(true);
+        assert!(!app.turns.iter().any(|t| matches!(t, Turn::Ask)));
+        assert!(app.turns.iter().any(|t| matches!(t, Turn::Resolved { yes: true })));
+        assert_eq!(app.pending, 0);
+        assert_eq!(app.conv_from_bottom, 0);
+    }
+
+    #[test]
+    fn reject_resolves_the_prompt() {
+        let mut app = App::demo(Lang::En, Depth::TrueColor);
+        app.approve(false);
+        assert!(app.turns.iter().any(|t| matches!(t, Turn::Resolved { yes: false })));
+        assert!(!app.turns.iter().any(|t| matches!(t, Turn::Ask)));
+    }
+
+    #[test]
+    fn submit_reanchors_to_bottom() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.conv_from_bottom = 9;
+        app.input = "hola".into();
+        app.submit();
+        assert_eq!(app.conv_from_bottom, 0);
+        assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn page_up_clamps_at_top() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.conv_scroll_max.set(4);
+        app.conv_from_bottom = 3;
+        app.page_up();
+        assert_eq!(app.conv_from_bottom, 4);
+        app.page_up();
+        assert_eq!(app.conv_from_bottom, 4, "no debe pasarse del principio");
+        app.page_down();
+        assert_eq!(app.conv_from_bottom, 1);
+    }
+
+    #[test]
+    fn status_bar_fits_minimum_width() {
+        use ratatui::{backend::TestBackend, Terminal};
+        for (lang, synth, approve) in [(Lang::Es, "sintético", "aprobar"), (Lang::En, "synthetic", "approve")] {
+            let app = App::demo(lang, Depth::TrueColor);
+            let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            term.draw(|f| app.render(f)).unwrap();
+            let buf = term.backend().buffer();
+            let last: String = (0..80).map(|x| buf[(x, 23)].symbol()).collect();
+            assert!(last.contains(synth), "etiqueta sintética recortada: {last}");
+            assert!(last.contains(approve), "hints de aprobación recortados: {last}");
+        }
+    }
+
+    #[test]
+    fn wide_status_names_scroll_keys() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let app = App::demo(Lang::Es, Depth::TrueColor);
+        let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        term.draw(|f| app.render(f)).unwrap();
+        let buf = term.backend().buffer();
+        let last: String = (0..120).map(|x| buf[(x, 39)].symbol()).collect();
+        assert!(last.contains("Ctrl+J/K"), "el scroll debe nombrarse en terminal ancho: {last}");
     }
 }

@@ -12,7 +12,7 @@ Harness CLI de agente de código para la terminal: un agente que lee y edita arc
 
 La pantalla principal sigue el principio de **todo a la vez**: no hay que cambiar de vista para supervisar al agente.
 
-- **Conversación** — transcripción de turnos y herramientas con su objeto (`Cargo.toml`, `src/theme.rs`, `.`), más el **diff propuesto** dibujado como gráfico de datos (range-frame de Tufte con escala global compartida entre archivos + snippet unificado) y el prompt `[y/n]` de aprobación.
+- **Conversación** — transcripción de turnos y herramientas con su objeto (`Cargo.toml`, `src/theme.rs`, `.`), más el **diff propuesto** dibujado como gráfico de datos (range-frame de Tufte con escala global compartida entre archivos + snippet unificado) y el prompt `[Ctrl+Y/Ctrl+N]` de aprobación.
 - **Actividad** — agregado por herramienta (`×` por cuenta y estado dominante) y sparkline de token/s con **onset** marcado y readout numérico en vivo.
 - **Estado** — sparkline de latencia con onset y readout, más campos no redundantes (modelo, hash del diff, branch/diffstat, aprobaciones pendientes).
 
@@ -49,15 +49,19 @@ El banco de capturas genera los tamaños de verificación **80×24**, **120×40*
 
 ## Controles
 
+Toda letra imprimible va al campo de entrada: escribir nunca dispara un atajo. Aprobar, rechazar, salir y el scroll usan modificadores (`Ctrl`) para no chocar con la escritura.
+
 | Tecla | Acción |
 | --- | --- |
-| `y` / `n` | Aprobar o rechazar el diff pendiente. Solo actúa cuando hay una aprobación pendiente y el campo de entrada está vacío; si estás escribiendo, `y` y `n` son letras. |
-| `Enter` | Enviar el texto compuesto como un turno nuevo del usuario. |
+| `Ctrl+Y` / `Ctrl+N` | Aprobar o rechazar el diff pendiente. Solo actúa cuando hay una aprobación pendiente; al contestar, el prompt se reemplaza por la decisión (`✓ aplicado` / `✗ rechazado`). |
+| `Enter` | Enviar el texto compuesto como un turno nuevo del usuario (la vista reancla al fondo). |
 | `Tab` | Mover el foco entre Conversación, Actividad y Estado. |
-| `PageUp` / `PageDown` | Desplazar la conversación en bloques de 3 líneas (abre anclada al fondo, con el diff visible). |
+| `Ctrl+K` / `PageUp` | Subir en la conversación en bloques de 3 líneas, con tope en el principio. |
+| `Ctrl+J` / `PageDown` | Bajar en la conversación hacia el fondo (abre anclada al fondo, con el diff visible). |
 | `Backspace` | Borrar un carácter del campo de entrada. |
-| `q` | Salir, solo cuando no estás componiendo texto. |
-| `Ctrl+C` | Salir siempre. |
+| `Ctrl+C` | Salir siempre (incluso mientras escribís). |
+
+La terminal se restaura (raw mode, alternate screen y cursor) en cualquier salida, incluidos errores de dibujo/lectura y pánicos.
 
 ## Alcance y pendientes
 

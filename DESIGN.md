@@ -62,7 +62,7 @@ Agent27 se lee como una página de datos de Tufte: cada celda gana su lugar y la
 
 El medio es la grilla de celdas de terminal: monoespaciado, box-drawing y glifos nativos (✓ ⏳ ✗ ● ▲ ▌ ›). La firma es la sparkline de bloques con onset marcado junto a su readout numérico en vivo; el diff que se aprueba se dibuja como gráfico de datos (range-frame por archivo con escala global compartida) y no como captura de texto. Lo inactivo se desatura; cada cambio de estado es un solo salto de redraw, sin tween. La interfaz es bilingüe ES/EN, opera con teclado y mantiene el significado en truecolor, 256 colores y mono.
 
-Escena física que fuerza el modo oscuro: el autor supervisa un agente sobre un repo en su terminal Linux de escritorio, en sesiones largas con luz ambiente baja, leyendo código y diffs durante horas. El mínimo es 80×24: ahí deben verse la conversación, la actividad, el estado, el diff pendiente y la acción [y/n]. Los datos de demostración se etiquetan como sintéticos.
+Escena física que fuerza el modo oscuro: el autor supervisa un agente sobre un repo en su terminal Linux de escritorio, en sesiones largas con luz ambiente baja, leyendo código y diffs durante horas. El mínimo es 80×24: ahí deben verse la conversación, la actividad, el estado, el diff pendiente y la acción [Ctrl+Y/Ctrl+N]. Los datos de demostración se etiquetan como sintéticos.
 
 **Key Characteristics:**
 - Papel pizarra (#14171a) con tinta (#e8e6e1) y un solo acento de dato medido (#d8553c); el éxito no usa un segundo matiz.
@@ -121,7 +121,7 @@ La pantalla es un shell de cuatro filas: top bar (1), área de trabajo (Min 0), 
 - **Grilla angosta (<78 columnas):** conversación arriba (55%) y abajo actividad/estado en mitades (50/50).
 - **Conversación (inner ≥100):** columna de prosa de 75 celdas (74 de medida + 1 de scrollbar) y el diff a la derecha ocupando el resto como gráfico de datos.
 - **Conversación (inner <100):** una sola columna con la transcripción y el diff fluyendo debajo, capada a 74 columnas de medida.
-- **Anclaje y scroll:** la conversación abre anclada al fondo (lo último y el diff visible); PageUp/PageDown mueven ±3 líneas; la altura se mide exacto con Paragraph::line_count (feature unstable-rendered-line-info); scrollbar vertical de 1 celda a la derecha solo si hay desborde.
+- **Anclaje y scroll:** la conversación abre anclada al fondo (lo último y el diff visible); Ctrl+K/PageUp suben y Ctrl+J/PageDown bajan en bloques de 3 líneas, con tope en el principio (el máximo se calcula en el render); la altura se mide exacto con Paragraph::line_count (feature unstable-rendered-line-info); scrollbar vertical de 1 celda a la derecha solo si hay desborde.
 - **Diffstat:** ancho de barra = clamp(ancho−28, 6, 40) bloques; la escala es global (máximo churn entre archivos).
 - **Tamaños de verificación:** 80×24 (mínimo), 120×40 y 200×60; ES y EN; truecolor, 256 y mono.
 - **Ritmo de espaciado:** inset de 1 celda dentro de cada panel, separaciones de 1 espacio entre columnas de datos y 3 espacios antes de las pistas de teclado en la status bar; columnas de ancho fijo: nombre de tool 11, objeto 14, clave de estado 12.
@@ -133,7 +133,7 @@ La pantalla es un shell de cuatro filas: top bar (1), área de trabajo (Min 0), 
 
 **The Data-Ink Partition Rule.** Ningún panel espeja a otro: conversación = transcripción con objetos + diff que se aprueba; actividad = agregados por herramienta + sparkline token/s; estado = sparkline de latencia + campos no redundantes (modelo, diff, branch, aprobaciones).
 
-**The Exact-Minimum Rule.** En 80×24 deben caber sin recortes el prompt ¿Aplico el diff? [y/n], el DIFF PROPUESTO con sus barras y el snippet completo.
+**The Exact-Minimum Rule.** En 80×24 deben caber sin recortes el prompt ¿Aplico el diff? [Ctrl+Y/Ctrl+N], el DIFF PROPUESTO con sus barras y el snippet completo.
 
 ## Elevation & Depth
 
@@ -170,9 +170,9 @@ La forma nativa es la celda rectangular del terminal: radio cero en todo. Los pa
 - Título de sección «DIFF PROPUESTO» en header BOLD. Debajo, snippet unificado: cabecera y contexto muted-ink, adición tinta, eliminación acento, prefijos `+`/`-`/espacio.
 
 **Tabla de transcripción y tool rows** — La conversación es eventos con objeto.
-- Hablante: etiqueta muted `VOS · HH:MM` / `AGENT27`; cuerpo en tinta; párrafo con Wrap trim=false.
+- Hablante: etiqueta muted `VOS/YOU · HH:MM` / `AGENT27`; cuerpo en tinta; párrafo con Wrap trim=false.
 - Tool row: glifo de estado + nombre (`<11` cols, tinta) + espacio + objeto (`<14` cols, muted) + palabra de estado (estilo de estado). Ej.: `⏳ edit src/theme.rs espera`.
-- Línea de aprobación: pregunta en tinta + `[y/n]` en acento + cursor ▌ en acento.
+- Línea de aprobación: pregunta en tinta + `[Ctrl+Y/Ctrl+N]` en acento + cursor ▌ en acento. Al contestar, el prompt se reemplaza por la decisión: `✓ aplicado/applied` (tinta BOLD) o `✗ rechazado/rejected` (acento); no queda una pregunta viva en pantalla.
 
 **Activity aggregates** — Agregado por herramienta, no espejo.
 - Glifo + nombre (`<12` cols) + `×count` en readout BOLD + palabra de estado en su estilo (éxito tinta BOLD; pendiente/error/curso acento). Arriba, sparkline token/s y su onset readout.
@@ -181,10 +181,10 @@ La forma nativa es la celda rectangular del terminal: radio cero en todo. Los pa
 - Clave `<12` cols en muted-ink + valor en tinta: modelo, diff (hash), branch (+ diffstat), aprobaciones. Cuando el panel no tiene foco, el bloque completo se desatura (inactive).
 
 **Input line** — Composición de turno.
-- `›` en acento + texto en tinta + cursor ▌ en acento.
+- `›` en acento + texto en tinta + cursor ▌ en acento. Toda letra imprimible va al input; Enter envía el turno y reancla al fondo.
 
 **Status bar** — Verdad siempre visible.
-- muted: `branch · diffstat · WxH · ES/EN · sintético/synthetic` + 3 espacios + pistas de teclado en inactive. La etiqueta sintética vive aquí para no recortarse a 80 columnas.
+- muted: `branch · diffstat · WxH · ES/EN · sintético/synthetic` + 3 espacios + pistas de teclado en inactive (`Ctrl+C salir/quit · Tab`, y ` · Ctrl+Y/N aprobar/approve` solo si hay pendientes; en terminales anchos ≥100 cols se añade ` · Ctrl+J/K scroll`). La etiqueta sintética y los hints caben completos a 80 columnas.
 
 **Top bar** — Marca y readouts vivos.
 - Wordmark AGENT27 en header BOLD + repo · modelo · sesión en muted + `tok X · Yms` en readout.
@@ -195,7 +195,7 @@ La forma nativa es la celda rectangular del terminal: radio cero en todo. Los pa
 ### Named Rules
 **The Single-Step Rule.** Cada cambio de estado se redibuja en un solo paso (approve, submit): cero tweens, cero spinners animados; la única marca de flujo es el cursor ▌ y el glifo de curso ●.
 
-**The Approval-Is-Contextual Rule.** y/n dispara solo cuando hay aprobación pendiente y el input está vacío; si el usuario está componiendo, y/n son letras. Enter envía; q sale solo sin componer; Ctrl+C siempre sale.
+**The Approval-Is-Contextual Rule.** Aprobar/rechazar y salir usan modificadores (Ctrl+Y/Ctrl+N, Ctrl+C) para no chocar con la escritura: toda letra imprimible va al input. Ctrl+Y/Ctrl+N solo actúan con aprobación pendiente y reemplazan el prompt por la decisión; Ctrl+J/Ctrl+K (y PageDown/PageUp) desplazan la conversación con tope. Enter envía; Ctrl+C siempre sale.
 
 **The Synthetic-Label Rule.** Los datos de demostración se etiquetan sintético/synthetic en la status bar; la etiqueta nunca se sacrifica por espacio.
 
@@ -205,7 +205,8 @@ La forma nativa es la celda rectangular del terminal: radio cero en todo. Los pa
 - **Do** usar los tokens exactos de `src/theme.rs` (paper-ground #14171a, panel-raised #191d21, ink #e8e6e1, muted-ink #9aa2ab, hairline #2a2f34, accent-data #d8553c, selection #23282d) y resolverlos por Depth (truecolor → 256 → mono).
 - **Do** acompañar cada estado con glifo + palabra + peso, y cada valor móvil con su unidad.
 - **Do** mantener la prosa capada a 74 columnas y el diff visible en 80×24 (anclaje al fondo + scrollbar solo si desborda).
-- **Do** etiquetar los datos sintéticos en la status bar y dar los mismos significados en ES y EN.
+- **Do** etiquetar los datos sintéticos en la status bar y mantener toda la UI (y la demo sintética) localizada en ES y EN, sin strings fijos.
+- **Do** usar modificadores (Ctrl) para aprobar/rechazar/salir/scroll, dejando toda letra imprimible para el input.
 - **Do** usar el vocabulario de glifos del terminal (✓ ⏳ ✗ ● ▲ ▌ › × y bloques de barra) y los bordes Plain hairline.
 - **Do** hacer cada cambio de estado en un solo salto de redraw.
 
@@ -216,5 +217,5 @@ La forma nativa es la celda rectangular del terminal: radio cero en todo. Los pa
 - **Don't** animar, interpolar ni usar spinners: nada de tweens.
 - **Don't** espejar la misma información en dos paneles (transcripción con objetos vs actividad agregada vs estado no redundante).
 - **Don't** mover la etiqueta sintética fuera de la status bar ni recortarla en 80 columnas.
-- **Don't** disparar y/n mientras el usuario compone, ni salir con q si hay texto en el input.
+- **Don't** usar atajos de una sola letra que colisionen con la escritura: aprobar/rechazar/salir van con Ctrl, no con y/n/q sueltas.
 - **Don't** depender del mouse.
