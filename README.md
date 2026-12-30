@@ -49,7 +49,7 @@ El banco de capturas genera los tamaños de verificación **80×24**, **120×40*
 
 ## Controles
 
-Toda letra imprimible va al campo de entrada: escribir nunca dispara un atajo. Aprobar, rechazar, salir y el scroll usan modificadores (`Ctrl`) para no chocar con la escritura. El input es multilínea: `Enter` envía y `Ctrl/Shift/Alt+Enter` bajan de renglón, para prompts con varios saltos y espacios.
+Toda letra imprimible va al campo de entrada: escribir nunca dispara un atajo. Aprobar, rechazar, salir y el scroll usan modificadores (`Ctrl`) para no chocar con la escritura. El input es multilínea y editable: `Enter` envía y `Ctrl/Shift/Alt+Enter` bajan de renglón; las flechas mueven el cursor por todo el texto (también entre renglones) para editar cualquier parte sin borrar todo.
 
 | Tecla | Acción |
 | --- | --- |
@@ -59,7 +59,12 @@ Toda letra imprimible va al campo de entrada: escribir nunca dispara un atajo. A
 | `Tab` | Mover el foco entre Conversación, Actividad y Estado. |
 | `Ctrl+K` / `PageUp` | Subir en la conversación en bloques de 3 líneas, con tope en el principio. |
 | `Ctrl+J` / `PageDown` | Bajar en la conversación hacia el fondo (abre anclada al fondo, con el diff visible). |
-| `Backspace` | Borrar un carácter del campo de entrada. |
+| `Backspace` | Borrar el carácter anterior al cursor (en un borde de línea, fusiona con la anterior). |
+| `Delete` | Borrar el carácter siguiente al cursor. |
+| `←` / `→` | Mover el cursor un carácter, cruzando de renglón en los bordes. |
+| `↑` / `↓` | Subir o bajar de renglón manteniendo la columna (clampeada al largo de la línea). |
+| `Ctrl+←` / `Ctrl+→` | Saltar de palabra en palabra. |
+| `Home` / `End` | Ir al inicio o al fin del renglón actual. |
 | `Ctrl+C` | Salir siempre (incluso mientras escribís). |
 
 La terminal se restaura (raw mode, alternate screen y cursor) en cualquier salida, incluidos errores de dibujo/lectura y pánicos.

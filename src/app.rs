@@ -118,11 +118,23 @@ pub fn strings(lang: Lang) -> Strings {
     }
 }
 
+/// Byte offset del i-ésimo carácter de `s`.
+fn char_byte(s: &str, i: usize) -> usize {
+    s.char_indices().nth(i).map(|(b, _)| b).unwrap_or(s.len())
+}
+
+/// Cantidad de líneas del texto (saltos `\n` + 1).
+fn count_lines(s: &str) -> usize {
+    s.chars().filter(|&c| c == '\n').count() + 1
+}
+
 pub struct App {
     pub lang: Lang,
     pub palette: Palette,
     pub focus: Focus,
     pub input: String,
+    /// Índice de carácter del cursor dentro de `input` (puede haber `\n`).
+    pub input_pos: usize,
     pub pending: usize,
     pub tick: usize,
     /// Desplazamiento de la conversación desde el fondo (0 = anclado al fondo,
@@ -171,6 +183,7 @@ impl App {
             palette: Palette::new(depth),
             focus: Focus::Conversation,
             input: String::new(),
+            input_pos: 0,
             pending: 1,
             tick: 0,
             conv_from_bottom: 0,
@@ -240,6 +253,114 @@ impl App {
         self.conv_from_bottom = 0;
     }
 
+    /// Inserta un carácter en el cursor (no al final) y avanza el cursor.
+    pub fn insert_char(&mut self, c: char) {
+        let byte = char_byte(&self.input, self.input_pos);
+        self.input.insert(byte, c);
+        self.input_pos += 1;
+    }
+
+    /// Inserta un salto de línea en el cursor.
+    pub fn insert_newline(&mut self) {
+        let byte = char_byte(&self.input, self.input_pos);
+        self.input.insert(byte, '\n');
+        self.input_pos += 1;
+    }
+
+    /// Borra el carácter anterior al cursor; en un borde de línea, fusiona con la
+    /// línea anterior (come el `\n`).
+    pub fn delete_back(&mut self) {
+        if self.input_pos == 0 { return; }
+        let (prev, _) = self.prev_char_bounds(self.input_pos);
+        self.input.remove(prev);
+        self.input_pos -= 1;
+    }
+
+    /// Borra el carácter siguiente al cursor; en un borde de línea, fusiona la
+    /// línea actual con la siguiente (come el `\n`).
+    pub fn delete_forward(&mut self) {
+        let len = self.input.chars().count();
+        if self.input_pos >= len { return; }
+        let byte = char_byte(&self.input, self.input_pos);
+        self.input.remove(byte);
+    }
+
+    fn char_at(&self, i: usize) -> char {
+        self.input.chars().nth(i).unwrap_or('\0')
+    }
+
+    /// (inicio, fin) de índices de caracteres del carácter anterior a `i`.
+    fn prev_char_bounds(&self, i: usize) -> (usize, usize) {
+        (i - 1, i)
+    }
+
+    pub fn move_left(&mut self) {
+        if self.input_pos > 0 { self.input_pos -= 1; }
+    }
+
+    pub fn move_right(&mut self) {
+        let len = self.input.chars().count();
+        if self.input_pos < len { self.input_pos += 1; }
+    }
+
+    pub fn move_home(&mut self) {
+        // Inicio de la línea actual: retrocede hasta el '\n' anterior o 0.
+        self.input_pos = self.line_start(self.input_pos);
+    }
+
+    pub fn move_end(&mut self) {
+        // Fin de la línea actual: avanza hasta el '\n' siguiente o el len.
+        self.input_pos = self.line_end(self.input_pos);
+    }
+
+    fn line_start(&self, i: usize) -> usize {
+        let mut j = i;
+        while j > 0 && self.char_at(j - 1) != '\n' { j -= 1; }
+        j
+    }
+
+    fn line_end(&self, i: usize) -> usize {
+        let len = self.input.chars().count();
+        let mut j = i;
+        while j < len && self.char_at(j) != '\n' { j += 1; }
+        j
+    }
+
+    /// Mover verticalmente manteniendo la columna, clampeada al largo de cada
+    /// línea. `dir` -1 arriba, +1 abajo.
+    pub fn move_vertical(&mut self, dir: i32) {
+        let len = self.input.chars().count();
+        if len == 0 { return; }
+        let col = self.input_pos - self.line_start(self.input_pos);
+        // Índice de línea en el que estamos.
+        let line = self.input.chars().take(self.input_pos).filter(|&c| c == '\n').count();
+        let target_line = (line as i32 + dir).clamp(0, (count_lines(&self.input) - 1) as i32) as usize;
+        if target_line == line { return; }
+        // Inicio de la línea destino.
+        let mut pos = 0;
+        for _ in 0..target_line {
+            pos += self.input.chars().skip(pos).position(|c| c == '\n').map_or(len - pos, |p| p + 1);
+        }
+        let line_len = self.line_end(pos) - pos;
+        self.input_pos = pos + col.min(line_len);
+    }
+
+    /// Salto de palabra: Ctrl+Left/Right. En un borde de línea cruza la línea.
+    pub fn move_word(&mut self, dir: i32) {
+        let len = self.input.chars().count();
+        if dir > 0 {
+            let mut i = self.input_pos;
+            while i < len && self.char_at(i).is_whitespace() { i += 1; }
+            while i < len && !self.char_at(i).is_whitespace() { i += 1; }
+            self.input_pos = i.min(len);
+        } else {
+            let mut i = self.input_pos;
+            while i > 0 && self.char_at(i - 1).is_whitespace() { i -= 1; }
+            while i > 0 && !self.char_at(i - 1).is_whitespace() { i -= 1; }
+            self.input_pos = i;
+        }
+    }
+
     /// Enter envía el texto compuesto como un turno nuevo del usuario y reancla
     /// la conversación al fondo para que el turno nuevo se vea.
     pub fn submit(&mut self) {
@@ -247,6 +368,7 @@ impl App {
             return;
         }
         let text = std::mem::take(&mut self.input);
+        self.input_pos = 0;
         let ack = strings(self.lang).sent;
         self.turns.push(Turn::User(text));
         self.turns.push(Turn::Agent(format!("{ack}…")));
@@ -367,13 +489,18 @@ impl App {
         let area = frame.area();
         // El input crece con sus renglones (hasta un tope) para permitir prompts
         // multilínea; el área de trabajo se encoge acorde.
-        let input_lines = widgets::input_lines(&self.input, p);
+        let input_lines = widgets::input_lines(&self.input, self.input_pos, p);
         let input_total = Paragraph::new(input_lines.clone())
             .wrap(Wrap { trim: false })
             .line_count(area.width)
             .max(1);
         let input_cap = (area.height / 3).max(1).min(8) as usize;
         let input_h = input_total.min(input_cap) as u16;
+        // Auto-scroll: la línea del cursor siempre visible dentro del área.
+        let cursor_line = self.input.chars().take(self.input_pos).filter(|&c| c == '\n').count();
+        let input_scroll = cursor_line
+            .saturating_sub(input_cap.saturating_sub(1))
+            .min(input_total.saturating_sub(input_cap));
         let rows = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
@@ -484,9 +611,9 @@ impl App {
         }
         // Input multilínea anclado al fondo (el cursor siempre visible). Cuando
         // está vacío, un hint discreto a la derecha nombra las teclas de salto.
-        let input_offset = input_total.saturating_sub(input_cap) as u16;
+        let input_offset = input_scroll;
         frame.render_widget(
-            Paragraph::new(input_lines).wrap(Wrap { trim: false }).scroll((input_offset, 0)),
+            Paragraph::new(input_lines).wrap(Wrap { trim: false }).scroll((input_offset as u16, 0)),
             rows[2],
         );
         if self.input.is_empty() {
@@ -597,8 +724,8 @@ mod tests {
     #[test]
     fn input_lines_follow_newlines() {
         let p = Palette::new(Depth::TrueColor);
-        assert_eq!(widgets::input_lines("", &p).len(), 1);
-        assert_eq!(widgets::input_lines("a\nb\nc", &p).len(), 3);
+        assert_eq!(widgets::input_lines("", 0, &p).len(), 1);
+        assert_eq!(widgets::input_lines("a\nb\nc", 5, &p).len(), 3);
     }
 
     #[test]
@@ -628,5 +755,117 @@ mod tests {
         assert!(status.contains("sintético"));
         let row_above: String = (0..80).map(|x| buf[(x, 22)].symbol()).collect();
         assert!(row_above.contains('d'), "la última línea del input debe verse: {row_above}");
+    }
+
+    fn app_with(input: &str, pos: usize) -> App {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = input.into();
+        app.input_pos = pos;
+        app
+    }
+
+    #[test]
+    fn arrows_move_and_cross_lines() {
+        let mut app = app_with("ab\ncd", 2); // fin de "ab"
+        app.move_right(); // cruza al inicio de "cd"
+        assert_eq!(app.input_pos, 3);
+        app.move_left();
+        assert_eq!(app.input_pos, 2);
+        app.move_home();
+        assert_eq!(app.input_pos, 0);
+        app.move_end();
+        assert_eq!(app.input_pos, 2);
+    }
+
+    #[test]
+    fn vertical_motion_keeps_column_clamped() {
+        let mut app = app_with("hola\nx\nmundo", 4); // col 4 en "hola"
+        app.move_vertical(1); // "x" tiene largo 1 → col 1
+        assert_eq!(app.input_pos, 6); // fin de "x"
+        app.move_vertical(1); // "mundo" largo 5 → col 1
+        assert_eq!(app.input_pos, 8);
+        app.move_vertical(-1);
+        assert_eq!(app.input_pos, 6);
+        // La columna quedó clampeada a 1 en "x"; subir a "hola" aterriza en col 1.
+        app.move_vertical(-1);
+        assert_eq!(app.input_pos, 1);
+        app.move_vertical(-1); // ya está arriba: no se mueve
+        assert_eq!(app.input_pos, 1);
+    }
+
+    #[test]
+    fn vertical_motion_works_from_end_of_text() {
+        // Cursor al final del texto: debe subir sin necesidad de moverse a la izquierda.
+        let mut app = app_with("uno\ndos", 7);
+        app.move_vertical(-1); // línea 0, col 3 (fin de "uno")
+        assert_eq!(app.input_pos, 3);
+        app.move_vertical(1);
+        assert_eq!(app.input_pos, 7);
+        app.move_vertical(1); // ya está abajo: no se mueve
+        assert_eq!(app.input_pos, 7);
+    }
+
+    #[test]
+    fn vertical_motion_at_end_of_single_line_or_trailing_newline() {
+        let mut app = app_with("solo", 4);
+        app.move_vertical(-1); // una sola línea: no se mueve
+        assert_eq!(app.input_pos, 4);
+
+        let mut app = app_with("uno\n", 4); // última línea vacía
+        app.move_vertical(-1); // col 0 en la línea anterior
+        assert_eq!(app.input_pos, 0);
+        app.move_vertical(1);
+        assert_eq!(app.input_pos, 4);
+
+        let mut app = app_with("", 0);
+        app.move_vertical(-1);
+        assert_eq!(app.input_pos, 0);
+    }
+
+    #[test]
+    fn word_jump_and_delete_and_home_end() {
+        let mut app = app_with("uno dos\n tres", 0);
+        app.move_word(1);
+        assert_eq!(app.input_pos, 3); // fin de "uno"
+        app.move_word(1);
+        assert_eq!(app.input_pos, 7); // fin de "dos"
+        app.move_word(-1);
+        assert_eq!(app.input_pos, 4); // inicio de "dos"
+        app.move_end();
+        assert_eq!(app.input_pos, 7);
+        app.delete_forward(); // borra '\n' y fusiona
+        assert_eq!(app.input, "uno dos tres");
+        assert_eq!(app.input_pos, 7);
+        app.move_home();
+        assert_eq!(app.input_pos, 0);
+    }
+
+    #[test]
+    fn insert_and_backspace_at_cursor() {
+        let mut app = app_with("hola", 2);
+        app.insert_char('X');
+        assert_eq!(app.input, "hoXla");
+        assert_eq!(app.input_pos, 3);
+        app.delete_back();
+        assert_eq!(app.input, "hola");
+        assert_eq!(app.input_pos, 2);
+        app.delete_forward();
+        assert_eq!(app.input, "hoa");
+        assert_eq!(app.input_pos, 2);
+        app.insert_newline();
+        assert_eq!(app.input, "ho\na");
+        assert_eq!(app.input_pos, 3);
+    }
+
+    #[test]
+    fn cursor_rendered_at_position_not_only_at_end() {
+        let p = Palette::new(Depth::TrueColor);
+        let lines = widgets::input_lines("abc\ndef", 4, &p);
+        // Renglón 1 ("def"), columna 0: "▌def"
+        let row: String = lines[1].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(row, "  ▌def");
+        let lines = widgets::input_lines("abc\ndef", 6, &p);
+        let row: String = lines[1].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(row, "  de▌f");
     }
 }

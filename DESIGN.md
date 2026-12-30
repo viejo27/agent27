@@ -180,8 +180,8 @@ La forma nativa es la celda rectangular del terminal: radio cero en todo. Los pa
 **State fields** — Pares clave/valor no redundantes.
 - Clave `<12` cols en muted-ink + valor en tinta: modelo, diff (hash), branch (+ diffstat), aprobaciones. Cuando el panel no tiene foco, el bloque completo se desatura (inactive).
 
-**Input line** — Composición de turno multilínea.
-- `›` en acento + texto en tinta + cursor ▌ en acento. Toda letra imprimible va al input; Enter envía el mensaje completo y reancla al fondo; Ctrl/Shift/Alt+Enter insertan un salto de línea. El área crece con los renglones envueltos (tope ≤ ⅓ de la pantalla, ~8 filas) con scroll interno anclado al fondo; espacios y líneas en blanco se preservan. Vacío, muestra un hint muted a la derecha: `Enter envía · Ctrl/Shift/Alt+Enter salto`.
+**Input line** — Composición de turno multilínea y editable.
+- `›` en acento + texto en tinta + cursor ▌ en acento, dibujado en la posición real del cursor (parte la línea en spans, no solo al final). Toda letra imprimible va al input y se inserta en el cursor; Enter envía el mensaje completo y reancla al fondo; Ctrl/Shift/Alt+Enter insertan un salto en el cursor. Flechas ←/→ cruzan de renglón, ↑/↓ mantienen columna clampeada, Ctrl+←/→ saltan palabras, Home/End van a los bordes del renglón; Backspace/Delete borran a ambos lados y fusionan líneas en los bordes. El área crece con los renglones envueltos (tope ≤ ⅓ de la pantalla, ~8 filas) con scroll interno que sigue a la línea del cursor; espacios y líneas en blanco se preservan. Vacío, muestra un hint muted a la derecha: `Enter envía · Ctrl/Shift/Alt+Enter salto`.
 
 **Status bar** — Verdad siempre visible.
 - muted: `branch · diffstat · WxH · ES/EN · sintético/synthetic` + 3 espacios + pistas de teclado en inactive (`Ctrl+C salir/quit · Tab`, y ` · Ctrl+Y/N aprobar/approve` solo si hay pendientes; en terminales anchos ≥100 cols se añade ` · Ctrl+J/K scroll`). La etiqueta sintética y los hints caben completos a 80 columnas.
@@ -199,7 +199,7 @@ La forma nativa es la celda rectangular del terminal: radio cero en todo. Los pa
 
 **The Synthetic-Label Rule.** Los datos de demostración se etiquetan sintético/synthetic en la status bar; la etiqueta nunca se sacrifica por espacio.
 
-**The Multiline-Composition Rule.** Un prompt humano puede tener varios saltos y espacios: Enter envía el mensaje completo y Ctrl/Shift/Alt+Enter insertan saltos de línea; el input crece con sus renglones (con tope y scroll) y la transcripción del usuario se renderiza multilínea. Nunca se aplana ni se recorta lo escrito.
+**The Multiline-Composition Rule.** Un prompt humano puede tener varios saltos y espacios: Enter envía el mensaje completo y Ctrl/Shift/Alt+Enter insertan saltos de línea; el input crece con sus renglones (con tope y scroll que sigue al cursor) y la transcripción del usuario se renderiza multilínea. El cursor es real y navegable (flechas, Ctrl+←/→, Home/End, Backspace/Delete): se edita cualquier punto del texto sin borrar todo. Nunca se aplana ni se recorta lo escrito.
 
 ## Do's and Don'ts
 

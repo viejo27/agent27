@@ -127,13 +127,22 @@ fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
             // Ctrl/Shift/Alt+Enter insertan un salto de línea (prompt multilínea);
             // Enter pelado envía el mensaje completo.
             if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT) {
-                app.input.push('\n');
+                app.insert_newline();
             } else {
                 app.submit();
             }
         }
-        KeyCode::Backspace => { app.input.pop(); }
-        KeyCode::Char(c) if !ctrl && !alt => app.input.push(c),
+        KeyCode::Backspace => app.delete_back(),
+        KeyCode::Delete => app.delete_forward(),
+        KeyCode::Left if ctrl => app.move_word(-1),
+        KeyCode::Right if ctrl => app.move_word(1),
+        KeyCode::Left => app.move_left(),
+        KeyCode::Right => app.move_right(),
+        KeyCode::Up => app.move_vertical(-1),
+        KeyCode::Down => app.move_vertical(1),
+        KeyCode::Home => app.move_home(),
+        KeyCode::End => app.move_end(),
+        KeyCode::Char(c) if !ctrl && !alt => app.insert_char(c),
         _ => {}
     }
     false
@@ -267,6 +276,7 @@ mod tests {
         for mods in [KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::ALT] {
             let mut app = App::demo(Lang::Es, Depth::TrueColor);
             app.input = "hola".into();
+            app.input_pos = 4;
             let quit = handle_key(&mut app, KeyEvent::new(KeyCode::Enter, mods));
             assert!(!quit);
             assert_eq!(app.input, "hola\n", "con {mods:?} debe insertar salto, no enviar");
@@ -294,5 +304,35 @@ mod tests {
         assert_eq!(app.input, "a  b\n");
         handle_key(&mut app, KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(app.input, "a  b");
+    }
+
+    #[test]
+    fn arrow_keys_move_cursor_in_input() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        for c in "abc\ndef".chars() {
+            handle_key(&mut app, key(c));
+        }
+        assert_eq!(app.input_pos, 7);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.input_pos, 6);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input_pos, 2); // col 2 en "abc"
+        handle_key(&mut app, KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(app.input_pos, 0);
+        handle_key(&mut app, KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(app.input_pos, 3);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(app.input, "abcdef");
+        assert_eq!(app.input_pos, 3);
+    }
+
+    #[test]
+    fn ctrl_arrows_jump_words() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        for c in "uno dos tres".chars() {
+            handle_key(&mut app, key(c));
+        }
+        handle_key(&mut app, KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL));
+        assert_eq!(app.input_pos, 8); // inicio de "tres"
     }
 }

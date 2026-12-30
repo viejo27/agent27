@@ -93,20 +93,37 @@ pub fn status_bar(
 }
 
 /// Input multilínea: prompt › en la primera línea, continuación alineada con dos
-/// espacios, cursor ▌ al final de la última. Cada `\n` del texto es un renglón;
-/// los espacios y las líneas en blanco se preservan tal cual se escribieron.
-pub fn input_lines(text: &str, p: &Palette) -> Vec<Line<'static>> {
+/// espacios, cursor ▌ en la posición real `pos` (índice de carácter sobre todo
+/// el texto, saltando los `\n` como fin de línea). Cada `\n` del texto es un
+/// renglón; los espacios y las líneas en blanco se preservan tal cual.
+pub fn input_lines(text: &str, pos: usize, p: &Palette) -> Vec<Line<'static>> {
     let parts: Vec<&str> = text.split('\n').collect();
-    let last = parts.len() - 1;
+    // ¿En qué renglón (0-based) cae el cursor? Contando `\n` hasta `pos`.
+    let cursor_line = text.chars().take(pos).filter(|&c| c == '\n').count();
+    // Columna dentro de ese renglón: pos menos el inicio de su línea (tras el
+    // último `\n` anterior al cursor).
+    let line_start: usize = text.chars().take(pos).enumerate()
+        .filter_map(|(i, c)| (c == '\n').then_some(i + 1))
+        .last().unwrap_or(0);
+    let col = pos - line_start;
     parts.iter().enumerate().map(|(i, part)| {
         let prefix = if i == 0 { format!("{GLYPH_PROMPT} ") } else { "  ".to_string() };
         let prefix_style = if i == 0 { p.accent() } else { p.secondary() };
         let mut spans = vec![
             Span::styled(prefix, prefix_style),
-            Span::styled(part.to_string(), p.body()),
         ];
-        if i == last {
+        if i == cursor_line {
+            let before: String = part.chars().take(col).collect();
+            let after: String = part.chars().skip(col).collect();
+            if !before.is_empty() {
+                spans.push(Span::styled(before, p.body()));
+            }
             spans.push(Span::styled("▌".to_string(), p.accent()));
+            if !after.is_empty() {
+                spans.push(Span::styled(after, p.body()));
+            }
+        } else {
+            spans.push(Span::styled(part.to_string(), p.body()));
         }
         Line::from(spans)
     }).collect()
