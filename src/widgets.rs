@@ -92,13 +92,24 @@ pub fn status_bar(
     ])
 }
 
-/// Input line: prompt › + texto + cursor de un solo paso.
-pub fn input_line(text: &str, p: &Palette) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(format!("{GLYPH_PROMPT} "), p.accent()),
-        Span::styled(text.to_string(), p.body()),
-        Span::styled("▌", p.accent()),
-    ])
+/// Input multilínea: prompt › en la primera línea, continuación alineada con dos
+/// espacios, cursor ▌ al final de la última. Cada `\n` del texto es un renglón;
+/// los espacios y las líneas en blanco se preservan tal cual se escribieron.
+pub fn input_lines(text: &str, p: &Palette) -> Vec<Line<'static>> {
+    let parts: Vec<&str> = text.split('\n').collect();
+    let last = parts.len() - 1;
+    parts.iter().enumerate().map(|(i, part)| {
+        let prefix = if i == 0 { format!("{GLYPH_PROMPT} ") } else { "  ".to_string() };
+        let prefix_style = if i == 0 { p.accent() } else { p.secondary() };
+        let mut spans = vec![
+            Span::styled(prefix, prefix_style),
+            Span::styled(part.to_string(), p.body()),
+        ];
+        if i == last {
+            spans.push(Span::styled("▌".to_string(), p.accent()));
+        }
+        Line::from(spans)
+    }).collect()
 }
 
 /// Divide un área en el grid del mundo: conversación a la izquierda (dos filas),

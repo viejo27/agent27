@@ -87,9 +87,11 @@ fn depth_name(d: Depth) -> &'static str {
 /// como en el `Drop` de la guarda y en el hook de pánico, para que ningún `?`
 /// ni panic deje la terminal en raw mode / alternate screen.
 fn restore_terminal() {
+    use crossterm::event::PopKeyboardEnhancementFlags;
     use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
     use crossterm::{cursor, execute};
     use std::io::Write;
+    let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
     let _ = disable_raw_mode();
     let _ = execute!(io::stdout(), LeaveAlternateScreen, cursor::Show);
     let _ = io::stdout().flush();
@@ -121,7 +123,15 @@ fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
         KeyCode::Tab => app.focus = app.focus.next(),
         KeyCode::PageUp => app.page_up(),
         KeyCode::PageDown => app.page_down(),
-        KeyCode::Enter => app.submit(),
+        KeyCode::Enter => {
+            // Ctrl/Shift/Alt+Enter insertan un salto de línea (prompt multilínea);
+            // Enter pelado envía el mensaje completo.
+            if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT) {
+                app.input.push('\n');
+            } else {
+                app.submit();
+            }
+        }
         KeyCode::Backspace => { app.input.pop(); }
         KeyCode::Char(c) if !ctrl && !alt => app.input.push(c),
         _ => {}
@@ -150,6 +160,19 @@ fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
+
+    // Protocolo kitty: permite distinguir Ctrl/Shift/Alt+Enter del Enter pelado.
+    // Se revierte en restore_terminal (guarda + hook de pánico).
+    {
+        use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+        let _ = execute!(
+            terminal.backend_mut(),
+            PushKeyboardEnhancementFlags(
+                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                    | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+            )
+        );
+    }
 
     let mut app = App::demo(lang, depth);
     let result = loop {
@@ -237,5 +260,39 @@ mod tests {
         let f0 = app.focus;
         handle_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert_ne!(app.focus, f0);
+    }
+
+    #[test]
+    fn modified_enter_inserts_newline_not_submit() {
+        for mods in [KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            let mut app = App::demo(Lang::Es, Depth::TrueColor);
+            app.input = "hola".into();
+            let quit = handle_key(&mut app, KeyEvent::new(KeyCode::Enter, mods));
+            assert!(!quit);
+            assert_eq!(app.input, "hola\n", "con {mods:?} debe insertar salto, no enviar");
+            assert_eq!(app.pending, 1);
+        }
+    }
+
+    #[test]
+    fn plain_enter_submits_multiline_with_spaces() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "línea uno\n\n  línea tres  ".into();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.input.is_empty());
+        assert!(app.turns.iter().any(|t| matches!(t, app::Turn::User(s) if s == "línea uno\n\n  línea tres  ")));
+    }
+
+    #[test]
+    fn spaces_are_literal_and_backspace_crosses_newline() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        for c in "a  b".chars() {
+            handle_key(&mut app, key(c));
+        }
+        assert_eq!(app.input, "a  b");
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert_eq!(app.input, "a  b\n");
+        handle_key(&mut app, KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.input, "a  b");
     }
 }

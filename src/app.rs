@@ -8,10 +8,10 @@
 
 use crate::theme::{Depth, Lang, Palette, StateKind};
 use crate::widgets::{self, DiffKind};
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
 use std::cell::Cell;
 
@@ -57,6 +57,7 @@ pub struct Strings {
     pub hints_base: &'static str,
     pub hints_approval: &'static str,
     pub hints_scroll: &'static str,
+    pub input_hint: &'static str,
     pub approve: &'static str,
     pub approve_keys: &'static str,
     pub you: &'static str,
@@ -80,6 +81,7 @@ pub fn strings(lang: Lang) -> Strings {
             hints_base: "Ctrl+C salir · Tab",
             hints_approval: " · Ctrl+Y/N aprobar",
             hints_scroll: " · Ctrl+J/K scroll",
+            input_hint: "Enter envía · Ctrl/Shift/Alt+Enter salto",
             approve: "¿Aplico el diff?",
             approve_keys: "[Ctrl+Y/Ctrl+N]",
             you: "VOS",
@@ -100,6 +102,7 @@ pub fn strings(lang: Lang) -> Strings {
             hints_base: "Ctrl+C quit · Tab",
             hints_approval: " · Ctrl+Y/N approve",
             hints_scroll: " · Ctrl+J/K scroll",
+            input_hint: "Enter sends · Ctrl/Shift/Alt+Enter newline",
             approve: "Apply the diff?",
             approve_keys: "[Ctrl+Y/Ctrl+N]",
             you: "YOU",
@@ -283,12 +286,16 @@ impl App {
             match turn {
                 Turn::User(text) => {
                     lines.push(who(format!("{} · 21:04", s.you)));
-                    lines.push(Line::from(Span::styled(text.clone(), p.body())));
+                    for l in text.split('\n') {
+                        lines.push(Line::from(Span::styled(l.to_string(), p.body())));
+                    }
                     lines.push(Line::from(""));
                 }
                 Turn::Agent(text) => {
                     lines.push(who("AGENT27".into()));
-                    lines.push(Line::from(Span::styled(text.clone(), p.body())));
+                    for l in text.split('\n') {
+                        lines.push(Line::from(Span::styled(l.to_string(), p.body())));
+                    }
                     lines.push(Line::from(""));
                 }
                 Turn::Tool { name, object, state, .. } => {
@@ -358,10 +365,19 @@ impl App {
         let p = &self.palette;
         let s = strings(self.lang);
         let area = frame.area();
+        // El input crece con sus renglones (hasta un tope) para permitir prompts
+        // multilínea; el área de trabajo se encoge acorde.
+        let input_lines = widgets::input_lines(&self.input, p);
+        let input_total = Paragraph::new(input_lines.clone())
+            .wrap(Wrap { trim: false })
+            .line_count(area.width)
+            .max(1);
+        let input_cap = (area.height / 3).max(1).min(8) as usize;
+        let input_h = input_total.min(input_cap) as u16;
         let rows = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
-            Constraint::Length(1),
+            Constraint::Length(input_h),
             Constraint::Length(1),
         ]).split(area);
 
@@ -466,7 +482,20 @@ impl App {
         if area.width >= 100 {
             hints.push_str(s.hints_scroll);
         }
-        frame.render_widget(Paragraph::new(widgets::input_line(&self.input, p)), rows[2]);
+        // Input multilínea anclado al fondo (el cursor siempre visible). Cuando
+        // está vacío, un hint discreto a la derecha nombra las teclas de salto.
+        let input_offset = input_total.saturating_sub(input_cap) as u16;
+        frame.render_widget(
+            Paragraph::new(input_lines).wrap(Wrap { trim: false }).scroll((input_offset, 0)),
+            rows[2],
+        );
+        if self.input.is_empty() {
+            frame.render_widget(
+                Paragraph::new(Line::from(Span::styled(s.input_hint.to_string(), p.inactive())))
+                    .alignment(Alignment::Right),
+                rows[2],
+            );
+        }
         frame.render_widget(
             Paragraph::new(widgets::status_bar(
                 self.branch, self.diffstat, &format!("{}×{}", area.width, area.height),
@@ -563,5 +592,41 @@ mod tests {
         let buf = term.backend().buffer();
         let last: String = (0..120).map(|x| buf[(x, 39)].symbol()).collect();
         assert!(last.contains("Ctrl+J/K"), "el scroll debe nombrarse en terminal ancho: {last}");
+    }
+
+    #[test]
+    fn input_lines_follow_newlines() {
+        let p = Palette::new(Depth::TrueColor);
+        assert_eq!(widgets::input_lines("", &p).len(), 1);
+        assert_eq!(widgets::input_lines("a\nb\nc", &p).len(), 3);
+    }
+
+    #[test]
+    fn user_turn_renders_multiline() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "uno\ndos".into();
+        app.submit();
+        let s = strings(Lang::Es);
+        let lines = app.transcript_lines(&s);
+        let joined: Vec<String> = lines.iter()
+            .map(|l| l.spans.iter().map(|sp| sp.content.as_ref()).collect::<String>())
+            .collect();
+        assert!(joined.iter().any(|t| t == "uno"));
+        assert!(joined.iter().any(|t| t == "dos"));
+    }
+
+    #[test]
+    fn input_area_grows_with_newlines() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "a\nb\nc\nd".into();
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| app.render(f)).unwrap();
+        let buf = term.backend().buffer();
+        // La última fila sigue siendo la status bar; el input ocupó varias filas.
+        let status: String = (0..80).map(|x| buf[(x, 23)].symbol()).collect();
+        assert!(status.contains("sintético"));
+        let row_above: String = (0..80).map(|x| buf[(x, 22)].symbol()).collect();
+        assert!(row_above.contains('d'), "la última línea del input debe verse: {row_above}");
     }
 }

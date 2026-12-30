@@ -49,12 +49,13 @@ El banco de capturas genera los tamaños de verificación **80×24**, **120×40*
 
 ## Controles
 
-Toda letra imprimible va al campo de entrada: escribir nunca dispara un atajo. Aprobar, rechazar, salir y el scroll usan modificadores (`Ctrl`) para no chocar con la escritura.
+Toda letra imprimible va al campo de entrada: escribir nunca dispara un atajo. Aprobar, rechazar, salir y el scroll usan modificadores (`Ctrl`) para no chocar con la escritura. El input es multilínea: `Enter` envía y `Ctrl/Shift/Alt+Enter` bajan de renglón, para prompts con varios saltos y espacios.
 
 | Tecla | Acción |
 | --- | --- |
 | `Ctrl+Y` / `Ctrl+N` | Aprobar o rechazar el diff pendiente. Solo actúa cuando hay una aprobación pendiente; al contestar, el prompt se reemplaza por la decisión (`✓ aplicado` / `✗ rechazado`). |
-| `Enter` | Enviar el texto compuesto como un turno nuevo del usuario (la vista reancla al fondo). |
+| `Enter` | Enviar el mensaje completo (con sus saltos y espacios) como un turno nuevo del usuario; la vista reancla al fondo. |
+| `Ctrl+Enter` / `Shift+Enter` / `Alt+Enter` | Insertar un salto de línea para escribir prompts multilínea (no envía). El área de input crece con los renglones. |
 | `Tab` | Mover el foco entre Conversación, Actividad y Estado. |
 | `Ctrl+K` / `PageUp` | Subir en la conversación en bloques de 3 líneas, con tope en el principio. |
 | `Ctrl+J` / `PageDown` | Bajar en la conversación hacia el fondo (abre anclada al fondo, con el diff visible). |
