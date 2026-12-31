@@ -2,13 +2,18 @@
 
 Harness CLI de agente de código para la terminal: un agente que lee y edita archivos, ejecuta comandos y propone cambios sobre un repositorio, con el humano en el loop.
 
-> **Estado:** el shell visual y el sistema de estilo están terminados. La interfaz muestra una **demo sintética** (etiquetada como tal en la barra de estado); el loop real del agente sobre `rig`, el proveedor/modelo y la persistencia de sesiones están todavía por conectar.
+> **Estado:** v0.2.1. La app arranca en la portada de inicio; `Enter` intenta iniciar el agente y entra a la **demo sintética** (etiquetada como tal en la barra de estado). El shell multi-panel y el streaming con `rig` + DeepSeek ya están conectados; la conexión configurable de otros proveedores y la persistencia de sesiones están todavía por implementar.
 
 ![Pantalla principal de Agent27: conversación y diff, actividad y estado simultáneos (datos sintéticos, ES, truecolor, 120×40)](docs/screenshot.png)
 
 *Captura de verificación del build actual (datos sintéticos, español, truecolor, 120×40). Muestra los tres paneles a la vez: conversación con el diff pendiente, actividad agregada con sparkline de token/s y estado con latencia y campos.*
 
 ## Qué muestra
+
+Al ejecutar `agent27` aparece primero la **portada de inicio**: wordmark `A G E N T 2 7` con tracking, regla hairline, la frase `conecta un proveedor`, una sparkline plana con `▲ sin proveedor · 0 tok/s`, la versión (`v0.2.1`) abajo a la derecha y los hints abajo a la izquierda. No hay input falso ni animación.
+
+- `Enter` en la portada intenta iniciar el agente: si `DEEPSEEK_API_KEY` está configurada, entra a la demo sintética; si falta, sale de la TUI y muestra el error de DeepSeek con la indicación de exportar la variable.
+- `Ctrl+C` sale siempre.
 
 La pantalla principal sigue el principio de **todo a la vez**: no hay que cambiar de vista para supervisar al agente.
 
@@ -36,16 +41,17 @@ Cada panel hace un trabajo distinto: nada se espeja entre conversación, activid
 ## Uso
 
 ```bash
-cargo run                       # TUI interactiva (español, profundidad detectada)
+export DEEPSEEK_API_KEY=...     # necesaria para entrar a la demo/streaming desde la portada
+cargo run                       # portada de inicio + TUI interactiva (español, profundidad detectada)
 cargo run -- --lang en          # interfaz en inglés
 cargo run -- --depth 256        # forzar fallback xterm-256 (tmux/SSH)
 cargo run -- --depth mono       # monocromo: estado por glifo + palabra + peso
-./target/debug/agent27 --capture .impeccable/review   # banco de capturas SVG + TXT
+./target/debug/agent27 --capture .impeccable/review   # banco de capturas SVG + TXT (incluye inicio-*)
 ```
 
 La detección automática respeta `NO_COLOR` → monocromo y `COLORTERM=truecolor|24bit` → truecolor; en cualquier otro caso cae a 256 colores, para no asumir truecolor en `tmux` o `SSH`.
 
-El banco de capturas genera los tamaños de verificación **80×24**, **120×40** y **200×60**, en ES y EN, en truecolor/256/mono, más tres capturas de foco. Los PNG de revisión se rasterizan desde esos SVG (por ejemplo con `rsvg-convert`).
+El banco de capturas genera los tamaños de verificación **80×24**, **120×40** y **200×60**, en ES y EN, en truecolor/256/mono, tanto de la portada de inicio (`inicio-*`) como del workspace, más tres capturas de foco. Los PNG de revisión se rasterizan desde esos SVG (por ejemplo con `rsvg-convert`).
 
 ## Controles
 
@@ -54,7 +60,7 @@ Toda letra imprimible va al campo de entrada: escribir nunca dispara un atajo. A
 | Tecla | Acción |
 | --- | --- |
 | `Ctrl+Y` / `Ctrl+N` | Aprobar o rechazar el diff pendiente. Solo actúa cuando hay una aprobación pendiente; al contestar, el prompt se reemplaza por la decisión (`✓ aplicado` / `✗ rechazado`). |
-| `Enter` | Enviar el mensaje completo (con sus saltos y espacios) como un turno nuevo del usuario; la vista reancla al fondo. |
+| `Enter` | En la portada, intentar iniciar el agente y entrar a la demo (o salir con el error de DeepSeek si falta la API key). En el workspace, enviar el mensaje completo (con sus saltos y espacios) como un turno nuevo del usuario; la vista reancla al fondo. |
 | `Ctrl+Enter` / `Shift+Enter` / `Alt+Enter` | Insertar un salto de línea para escribir prompts multilínea (no envía). El área de input crece con los renglones. |
 | `Tab` | Mover el foco entre Conversación, Actividad y Estado. |
 | `Ctrl+K` / `PageUp` | Subir en la conversación en bloques de 3 líneas, con tope en el principio. |
@@ -71,6 +77,6 @@ La terminal se restaura (raw mode, alternate screen y cursor) en cualquier salid
 
 ## Alcance y pendientes
 
-Hoy implementado: el shell multi-panel bilingüe, la paleta con degradación de profundidad, los componentes de medición (sparkline con onset, diffstat de escala compartida), la aprobación contextual, la composición de turnos y el banco de capturas.
+Hoy implementado: la portada de inicio bilingüe, el shell multi-panel, la paleta con degradación de profundidad, los componentes de medición (sparkline con onset, diffstat de escala compartida), la aprobación contextual, la composición de turnos, el streaming de respuestas con `rig` + DeepSeek y el banco de capturas.
 
-Sin decidir o por implementar: proveedor y modelo vía `rig`, persistencia de sesiones, política de aprobación de herramientas real y conexión del loop de agente a la `App`.
+Sin decidir o por implementar: conexión configurable de otros proveedores vía `rig`, persistencia de sesiones y política de aprobación de herramientas real.

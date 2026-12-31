@@ -17,7 +17,7 @@ mod capture;
 mod theme;
 mod widgets;
 
-use app::{App, Focus};
+use app::{App, Focus, Screen};
 use std::io;
 use theme::{Depth, Lang};
 
@@ -52,7 +52,7 @@ async fn main() -> io::Result<()> {
     run_tui(lang, depth).await
 }
 
-/// Banco de pruebas visual: renderiza la pantalla en los tamaños de envío.
+/// Banco de pruebas visual: renderiza las pantallas en los tamaños de envío.
 fn run_capture(dir: &str) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let sizes = [(80u16, 24u16), (120, 40), (200, 60)];
@@ -61,12 +61,18 @@ fn run_capture(dir: &str) -> io::Result<()> {
     for &l in &langs {
         for &d in &depths {
             let app = App::demo(l, d);
+            let start = App::start(l, d);
             for (w, h) in sizes {
                 let tag = format!("{}-{}-{w}x{h}", l.code().to_lowercase(), depth_name(d));
                 let svg = capture::render_svg(&app, w, h);
                 std::fs::write(format!("{dir}/{tag}.svg"), svg)?;
                 let txt = capture::render_text(&app, w, h);
                 std::fs::write(format!("{dir}/{tag}.txt"), txt)?;
+                let start_tag = format!("inicio-{}-{}-{w}x{h}", l.code().to_lowercase(), depth_name(d));
+                let svg = capture::render_svg(&start, w, h);
+                std::fs::write(format!("{dir}/{start_tag}.svg"), svg)?;
+                let txt = capture::render_text(&start, w, h);
+                std::fs::write(format!("{dir}/{start_tag}.txt"), txt)?;
             }
         }
     }
@@ -119,8 +125,18 @@ fn handle_key_with(
     use crossterm::event::{KeyCode, KeyModifiers};
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
+    if matches!(key.code, KeyCode::Char('c')) && ctrl {
+        return true;
+    }
+    if app.screen == Screen::Start {
+        let plain_enter = matches!(key.code, KeyCode::Enter)
+            && !key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if plain_enter {
+            app.enter_workspace();
+        }
+        return false;
+    }
     match key.code {
-        KeyCode::Char('c') if ctrl => return true,
         KeyCode::Char('y') if ctrl && app.pending > 0 => app.approve(true),
         KeyCode::Char('n') if ctrl && app.pending > 0 => app.approve(false),
         KeyCode::Char('j') if ctrl => app.page_down(),
@@ -161,17 +177,6 @@ async fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
     use ratatui::backend::CrosstermBackend;
     use ratatui::Terminal;
 
-    // El agente se construye antes de tocar la terminal: si falta la API key,
-    // se sale con un mensaje claro sin dejar la pantalla en raw mode.
-    let agent = match agent::build_agent() {
-        Ok(agent) => agent,
-        Err(err) => {
-            eprintln!("no se pudo iniciar el agente: {err}");
-            eprintln!("exportá DEEPSEEK_API_KEY y volvé a intentar");
-            return Ok(());
-        }
-    };
-
     // Hook de pánico encadenado: restaura la terminal antes de imprimir el
     // pánico, y luego delega en el hook anterior.
     let prev_hook = std::panic::take_hook();
@@ -200,26 +205,39 @@ async fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
         );
     }
 
-    let mut app = App::demo(lang, depth);
+    let mut app = App::start(lang, depth);
+    let mut agent: Option<rig::Agent> = None;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<agent::AgentEvent>();
     let mut events = EventStream::new();
-    let result = loop {
+    let result: io::Result<Option<String>> = loop {
         terminal.draw(|f| app.render(f))?;
         tokio::select! {
             maybe_event = events.next() => {
                 match maybe_event {
                     Some(Ok(Event::Key(key))) => {
-                        let mut on_submit = |text: String| {
-                            let agent = agent.clone();
-                            let tx = tx.clone();
-                            tokio::spawn(agent::stream_prompt(agent, text, tx));
+                        let was_start = app.screen == Screen::Start;
+                        let quit = {
+                            let mut on_submit = |text: String| {
+                                let agent = agent
+                                    .clone()
+                                    .expect("agente inicializado al entrar al workspace");
+                                let tx = tx.clone();
+                                tokio::spawn(agent::stream_prompt(agent, text, tx));
+                            };
+                            handle_key_with(&mut app, key, &mut on_submit)
                         };
-                        if handle_key_with(&mut app, key, &mut on_submit) {
-                            break Ok(());
+                        if quit {
+                            break Ok(None);
+                        }
+                        if was_start && app.screen == Screen::Workspace {
+                            match agent::build_agent() {
+                                Ok(built) => agent = Some(built),
+                                Err(err) => break Ok(Some(err)),
+                            }
                         }
                     }
                     Some(Err(err)) => break Err(err),
-                    None => break Ok(()),
+                    None => break Ok(None),
                     _ => {}
                 }
             }
@@ -232,7 +250,13 @@ async fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
     };
 
     terminal.show_cursor()?;
-    result
+    drop(_guard);
+    let outcome = result?;
+    if let Some(err) = outcome {
+        eprintln!("no se pudo iniciar el agente: {err}");
+        eprintln!("exportá DEEPSEEK_API_KEY y volvé a intentar");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -308,6 +332,40 @@ mod tests {
         let f0 = app.focus;
         handle_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert_ne!(app.focus, f0);
+    }
+
+    #[test]
+    fn start_enter_enters_workspace_without_submitting() {
+        let mut app = App::start(Lang::Es, Depth::TrueColor);
+        let mut sent = None;
+        let quit = handle_key_with(
+            &mut app,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            &mut |text| sent = Some(text),
+        );
+        assert!(!quit);
+        assert_eq!(app.screen, Screen::Workspace);
+        assert!(sent.is_none());
+    }
+
+    #[test]
+    fn start_ignores_letters_and_modified_enter() {
+        let mut app = App::start(Lang::Es, Depth::TrueColor);
+        handle_key_with(&mut app, key('a'), &mut |_| {});
+        assert_eq!(app.screen, Screen::Start);
+        assert!(app.input.is_empty());
+        handle_key_with(
+            &mut app,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT),
+            &mut |_| {},
+        );
+        assert_eq!(app.screen, Screen::Start);
+    }
+
+    #[test]
+    fn start_ctrl_c_quits() {
+        let mut app = App::start(Lang::Es, Depth::TrueColor);
+        assert!(handle_key_with(&mut app, ctrl('c'), &mut |_| {}));
     }
 
     #[test]

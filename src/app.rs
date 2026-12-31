@@ -7,14 +7,18 @@
 //! estado es la latencia + los campos no redundantes. Nada se espeja.
 
 use crate::agent::AgentEvent;
-use crate::theme::{Depth, Lang, Palette, StateKind};
+use crate::theme::{Depth, GLYPH_ONSET, Lang, Palette, StateKind};
 use crate::widgets::{self, DiffKind};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui::Frame;
 use std::cell::Cell;
+
+/// Pantalla activa: portada de inicio o shell de trabajo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen { Start, Workspace }
 
 /// Panel con foco. El activo lleva marca ●; los demás van desaturados.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +73,9 @@ pub struct Strings {
     pub diff: &'static str,
     pub branch: &'static str,
     pub approvals: &'static str,
+    pub start_connect: &'static str,
+    pub start_no_provider: &'static str,
+    pub start_hints: &'static str,
 }
 
 pub fn strings(lang: Lang) -> Strings {
@@ -92,6 +99,9 @@ pub fn strings(lang: Lang) -> Strings {
             diff: "diff",
             branch: "branch",
             approvals: "aprobaciones",
+            start_connect: "conecta un proveedor",
+            start_no_provider: "sin proveedor",
+            start_hints: "Ctrl+C salir · Enter demo",
         },
         Lang::En => Strings {
             conversation: "Conversation",
@@ -112,6 +122,9 @@ pub fn strings(lang: Lang) -> Strings {
             diff: "diff",
             branch: "branch",
             approvals: "approvals",
+            start_connect: "connect a provider",
+            start_no_provider: "no provider",
+            start_hints: "Ctrl+C quit · Enter demo",
         },
     }
 }
@@ -126,7 +139,20 @@ fn count_lines(s: &str) -> usize {
     s.chars().filter(|&c| c == '\n').count() + 1
 }
 
+fn start_centered(frame: &mut Frame, area: Rect, y: u16, line: Line<'static>, p: &Palette) {
+    if y >= area.y + area.height {
+        return;
+    }
+    let r = Rect { x: area.x, y, width: area.width, height: 1 };
+    frame.render_widget(Paragraph::new(line).alignment(Alignment::Center).style(p.body()), r);
+}
+
+fn start_accent_bold(p: &Palette) -> Style {
+    p.accent().bg(p.ground()).add_modifier(Modifier::BOLD)
+}
+
 pub struct App {
+    pub screen: Screen,
     pub lang: Lang,
     pub palette: Palette,
     pub focus: Focus,
@@ -180,6 +206,7 @@ impl App {
             ),
         };
         Self {
+            screen: Screen::Workspace,
             lang,
             palette: Palette::new(depth),
             focus: Focus::Conversation,
@@ -229,6 +256,18 @@ impl App {
             tokens: "12.4k",
             latency: "240ms",
         }
+    }
+
+    /// Arranque real: portada de inicio con el demo sintético listo detrás.
+    pub fn start(lang: Lang, depth: Depth) -> Self {
+        let mut app = Self::demo(lang, depth);
+        app.screen = Screen::Start;
+        app
+    }
+
+    /// Enter en la portada: pasa al shell de trabajo (demo sintética).
+    pub fn enter_workspace(&mut self) {
+        self.screen = Screen::Workspace;
     }
 
     /// Aprobar/rechazar el diff pendiente: un solo paso de redraw, sin tween.
@@ -518,6 +557,99 @@ impl App {
     }
 
     pub fn render(&self, frame: &mut Frame) {
+        match self.screen {
+            Screen::Start => self.render_start(frame),
+            Screen::Workspace => self.render_workspace(frame),
+        }
+    }
+
+    /// Portada de inicio: wordmark con tracking, regla hairline, frase, firma de
+    /// sparkline plana y versión. Sin input falso ni animación.
+    fn render_start(&self, frame: &mut Frame) {
+        let p = &self.palette;
+        let s = strings(self.lang);
+        let area = frame.area();
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        frame.render_widget(Block::default().style(p.body()), area);
+
+        let content_h = 8u16;
+        let usable = area.height.saturating_sub(1);
+        let y0 = area.y + usable.saturating_sub(content_h) / 2;
+        start_centered(
+            frame,
+            area,
+            y0,
+            Line::from(vec![
+                Span::styled("A G E N T ", p.header()),
+                Span::styled("2 7", start_accent_bold(p)),
+            ]),
+            p,
+        );
+        start_centered(
+            frame,
+            area,
+            y0 + 2,
+            Line::from(Span::styled("─".repeat(35), p.border())),
+            p,
+        );
+        start_centered(
+            frame,
+            area,
+            y0 + 4,
+            Line::from(Span::styled(s.start_connect.to_string(), p.body())),
+            p,
+        );
+        let flat: String = (0..8).map(|_| "▁ ").collect::<String>().trim_end().to_string();
+        start_centered(
+            frame,
+            area,
+            y0 + 6,
+            Line::from(Span::styled(flat, p.secondary().bg(p.ground()))),
+            p,
+        );
+        start_centered(
+            frame,
+            area,
+            y0 + 7,
+            Line::from(vec![
+                Span::styled(GLYPH_ONSET.to_string(), p.accent().bg(p.ground())),
+                Span::styled(" ", p.body()),
+                Span::styled(s.start_no_provider.to_string(), p.secondary().bg(p.ground())),
+                Span::styled(" · ", p.secondary().bg(p.ground())),
+                Span::styled("0", p.readout().bg(p.ground())),
+                Span::styled(" tok/s", p.secondary().bg(p.ground())),
+            ]),
+            p,
+        );
+
+        let y = area.y + area.height.saturating_sub(1);
+        let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+        let inner_x = area.x + 1;
+        let inner_w = area.width.saturating_sub(2);
+        let rw = (version.chars().count() as u16).min(inner_w);
+        let lw = inner_w.saturating_sub(rw);
+        if lw > 0 {
+            let lr = Rect { x: inner_x, y, width: lw, height: 1 };
+            frame.render_widget(
+                Paragraph::new(Line::from(Span::styled(s.start_hints.to_string(), p.inactive())))
+                    .style(p.body()),
+                lr,
+            );
+        }
+        if rw > 0 {
+            let rr = Rect { x: inner_x + lw, y, width: rw, height: 1 };
+            frame.render_widget(
+                Paragraph::new(Line::from(Span::styled(version, p.secondary().bg(p.ground()))))
+                    .alignment(Alignment::Right)
+                    .style(p.body()),
+                rr,
+            );
+        }
+    }
+
+    fn render_workspace(&self, frame: &mut Frame) {
         let p = &self.palette;
         let s = strings(self.lang);
         let area = frame.area();
@@ -889,6 +1021,40 @@ mod tests {
         app.insert_newline();
         assert_eq!(app.input, "ho\na");
         assert_eq!(app.input_pos, 3);
+    }
+
+    #[test]
+    fn start_screen_fits_minimum_and_is_localized() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+        for (lang, connect, no_provider, hints) in [
+            (Lang::Es, "conecta un proveedor", "sin proveedor", "Ctrl+C salir · Enter demo"),
+            (Lang::En, "connect a provider", "no provider", "Ctrl+C quit · Enter demo"),
+        ] {
+            let app = App::start(lang, Depth::TrueColor);
+            let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            term.draw(|f| app.render(f)).unwrap();
+            let buf = term.backend().buffer();
+            let mut text = String::new();
+            for y in 0..24 {
+                for x in 0..80 {
+                    text.push_str(buf[(x, y)].symbol());
+                }
+                text.push('\n');
+            }
+            assert!(text.contains("A G E N T"), "falta wordmark: {text}");
+            assert!(text.contains("2 7"), "falta 27: {text}");
+            assert!(text.contains(connect), "falta frase: {text}");
+            assert!(text.contains(no_provider), "falta estado: {text}");
+            assert!(text.contains(&version), "falta versión: {text}");
+            assert!(text.contains(hints), "faltan hints: {text}");
+        }
+    }
+
+    #[test]
+    fn start_screen_is_default_and_demo_stays_workspace() {
+        assert_eq!(App::start(Lang::Es, Depth::TrueColor).screen, Screen::Start);
+        assert_eq!(App::demo(Lang::Es, Depth::TrueColor).screen, Screen::Workspace);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use crate::app::App;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
-use ratatui::Terminal;
+use ratatui::{Frame, Terminal};
 
 const CELL_W: u16 = 8;
 const CELL_H: u16 = 16;
@@ -39,9 +39,14 @@ fn color_hex(c: Color, default: (u8, u8, u8)) -> String {
 
 /// Renderiza la pantalla a SVG en el tamaño dado (columnas × filas).
 pub fn render_svg(app: &App, width: u16, height: u16) -> String {
+    render_svg_with(|f| app.render(f), width, height)
+}
+
+/// Renderiza un dibujo arbitrario a SVG con el mismo backend de prueba.
+pub fn render_svg_with(draw: impl Fn(&mut Frame), width: u16, height: u16) -> String {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).expect("test backend");
-    terminal.draw(|f| app.render(f)).expect("draw");
+    terminal.draw(|f| draw(f)).expect("draw");
     let buf = terminal.backend().buffer();
 
     let w = width * CELL_W;
@@ -89,9 +94,14 @@ pub fn render_svg(app: &App, width: u16, height: u16) -> String {
 
 /// Volcado de texto plano (inspección rápida de la grilla).
 pub fn render_text(app: &App, width: u16, height: u16) -> String {
+    render_text_with(|f| app.render(f), width, height)
+}
+
+/// Volcado de texto plano de un dibujo arbitrario.
+pub fn render_text_with(draw: impl Fn(&mut Frame), width: u16, height: u16) -> String {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).expect("test backend");
-    terminal.draw(|f| app.render(f)).expect("draw");
+    terminal.draw(|f| draw(f)).expect("draw");
     let buf = terminal.backend().buffer();
     let mut out = String::new();
     for y in 0..height {

@@ -4,9 +4,9 @@
 
 ## Platform
 
-terminal
+adaptive
 
-(TUI de terminal construida con ratatui; no es web ni mobile. El motor de impeccable trata este valor como plataforma genérica/code-led, que es el flujo correcto aquí.)
+(TUI de terminal construida con ratatui; `terminal` no es un valor admitido por el esquema de Impeccable, así que se declara `adaptive`. El motor la trata como code-led.)
 
 ## Stack
 
