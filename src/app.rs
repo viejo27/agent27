@@ -6,6 +6,7 @@
 //! la actividad es el agregado por herramienta + la sparkline de token/s; el
 //! estado es la latencia + los campos no redundantes. Nada se espeja.
 
+use crate::agent::AgentEvent;
 use crate::theme::{Depth, Lang, Palette, StateKind};
 use crate::widgets::{self, DiffKind};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -68,7 +69,6 @@ pub struct Strings {
     pub diff: &'static str,
     pub branch: &'static str,
     pub approvals: &'static str,
-    pub sent: &'static str,
 }
 
 pub fn strings(lang: Lang) -> Strings {
@@ -92,7 +92,6 @@ pub fn strings(lang: Lang) -> Strings {
             diff: "diff",
             branch: "branch",
             approvals: "aprobaciones",
-            sent: "enviado",
         },
         Lang::En => Strings {
             conversation: "Conversation",
@@ -113,7 +112,6 @@ pub fn strings(lang: Lang) -> Strings {
             diff: "diff",
             branch: "branch",
             approvals: "approvals",
-            sent: "sent",
         },
     }
 }
@@ -136,7 +134,10 @@ pub struct App {
     /// Índice de carácter del cursor dentro de `input` (puede haber `\n`).
     pub input_pos: usize,
     pub pending: usize,
-    pub tick: usize,
+    /// Hay una respuesta del agente llegando por streaming.
+    pub streaming: bool,
+    /// Índice de `turns` del `Turn::Agent` que recibe los fragmentos actuales.
+    pub stream_turn: Option<usize>,
     /// Desplazamiento de la conversación desde el fondo (0 = anclado al fondo,
     /// lo más reciente y el diff visible). Ctrl+K/PageUp suben, Ctrl+J/PageDown
     /// bajan.
@@ -185,7 +186,8 @@ impl App {
             input: String::new(),
             input_pos: 0,
             pending: 1,
-            tick: 0,
+            streaming: false,
+            stream_turn: None,
             conv_from_bottom: 0,
             conv_scroll_max: Cell::new(0),
             turns: vec![
@@ -361,18 +363,50 @@ impl App {
         }
     }
 
-    /// Enter envía el texto compuesto como un turno nuevo del usuario y reancla
-    /// la conversación al fondo para que el turno nuevo se vea.
-    pub fn submit(&mut self) {
-        if self.input.trim().is_empty() {
-            return;
+    /// Enter envía el texto compuesto como un turno nuevo del usuario, abre un
+    /// turno vacío del agente que se llenará por streaming y reancla la
+    /// conversación al fondo. Devuelve el texto a mandar al agente, o `None`
+    /// si no hay nada que enviar o ya hay un stream en curso.
+    pub fn submit(&mut self) -> Option<String> {
+        if self.input.trim().is_empty() || self.streaming {
+            return None;
         }
         let text = std::mem::take(&mut self.input);
         self.input_pos = 0;
-        let ack = strings(self.lang).sent;
-        self.turns.push(Turn::User(text));
-        self.turns.push(Turn::Agent(format!("{ack}…")));
+        self.turns.push(Turn::User(text.clone()));
+        self.turns.push(Turn::Agent(String::new()));
+        self.stream_turn = Some(self.turns.len() - 1);
+        self.streaming = true;
         self.conv_from_bottom = 0;
+        Some(text)
+    }
+
+    /// Aplica un evento del stream de rig al turno activo del agente.
+    pub fn apply_agent_event(&mut self, event: AgentEvent) {
+        match event {
+            AgentEvent::Text(chunk) => {
+                if let Some(Turn::Agent(text)) = self
+                    .stream_turn
+                    .and_then(|i| self.turns.get_mut(i))
+                {
+                    text.push_str(&chunk);
+                }
+            }
+            AgentEvent::Done => {
+                self.streaming = false;
+                self.stream_turn = None;
+            }
+            AgentEvent::Error(message) => {
+                if let Some(Turn::Agent(text)) = self
+                    .stream_turn
+                    .and_then(|i| self.turns.get_mut(i))
+                {
+                    text.push_str(&format!("error: {message}"));
+                }
+                self.streaming = false;
+                self.stream_turn = None;
+            }
+        }
     }
 
     /// Subir en la conversación (Ctrl+K / PageUp), con tope en el principio.
@@ -855,6 +889,52 @@ mod tests {
         app.insert_newline();
         assert_eq!(app.input, "ho\na");
         assert_eq!(app.input_pos, 3);
+    }
+
+    #[test]
+    fn submit_creates_empty_agent_turn_and_returns_text() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "hola".into();
+        assert_eq!(app.submit().as_deref(), Some("hola"));
+        assert!(app.streaming);
+        assert_eq!(app.stream_turn, Some(app.turns.len() - 1));
+        assert!(matches!(app.turns.last(), Some(Turn::Agent(t)) if t.is_empty()));
+        assert!(matches!(app.turns.iter().rev().nth(1), Some(Turn::User(t)) if t == "hola"));
+    }
+
+    #[test]
+    fn agent_text_deltas_append_to_active_turn() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "hola".into();
+        app.submit();
+        app.apply_agent_event(AgentEvent::Text("Hola".into()));
+        app.apply_agent_event(AgentEvent::Text(" mundo".into()));
+        assert!(matches!(app.turns.last(), Some(Turn::Agent(t)) if t == "Hola mundo"));
+        app.apply_agent_event(AgentEvent::Done);
+        assert!(!app.streaming);
+        assert!(app.stream_turn.is_none());
+    }
+
+    #[test]
+    fn submit_ignored_while_streaming() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "uno".into();
+        assert!(app.submit().is_some());
+        app.input = "dos".into();
+        assert!(app.submit().is_none());
+        assert_eq!(app.input, "dos", "el input no se vacía si hay un stream activo");
+    }
+
+    #[test]
+    fn agent_error_ends_stream_and_shows_message() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "hola".into();
+        app.submit();
+        app.apply_agent_event(AgentEvent::Text("parcial".into()));
+        app.apply_agent_event(AgentEvent::Error("sin red".into()));
+        assert!(!app.streaming);
+        assert!(app.stream_turn.is_none());
+        assert!(matches!(app.turns.last(), Some(Turn::Agent(t)) if t.contains("sin red")));
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //!   agent27 --depth mono         monocromo (estado por glifo + peso)
 //!   agent27 --capture <dir>      renderiza SVG/texto en los tamaños de envío
 
+mod agent;
 mod app;
 mod capture;
 mod theme;
@@ -18,10 +19,10 @@ mod widgets;
 
 use app::{App, Focus};
 use std::io;
-use std::time::Duration;
 use theme::{Depth, Lang};
 
-fn main() -> io::Result<()> {
+#[tokio::main]
+async fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut lang = Lang::Es;
     let mut depth = Depth::detect();
@@ -48,7 +49,7 @@ fn main() -> io::Result<()> {
     if let Some(dir) = capture_dir {
         return run_capture(&dir);
     }
-    run_tui(lang, depth)
+    run_tui(lang, depth).await
 }
 
 /// Banco de pruebas visual: renderiza la pantalla en los tamaños de envío.
@@ -106,11 +107,15 @@ impl Drop for TerminalGuard {
     }
 }
 
-/// Dispatch de teclas puro sobre `App`, testeable sin terminal. Devuelve `true`
-/// cuando hay que salir. Las letras imprimibles SIEMPRE van al input: aprobar,
-/// rechazar, salir y el scroll usan modificadores (Ctrl) para no chocar con la
-/// escritura.
-fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
+/// Dispatch de teclas sobre `App`. Devuelve `true` cuando hay que salir. Las
+/// letras imprimibles SIEMPRE van al input: aprobar, rechazar, salir y el
+/// scroll usan modificadores (Ctrl) para no chocar con la escritura. Cuando
+/// Enter envía un mensaje, el texto se entrega a `on_submit`.
+fn handle_key_with(
+    app: &mut App,
+    key: crossterm::event::KeyEvent,
+    on_submit: &mut dyn FnMut(String),
+) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -128,8 +133,8 @@ fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
             // Enter pelado envía el mensaje completo.
             if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT) {
                 app.insert_newline();
-            } else {
-                app.submit();
+            } else if let Some(text) = app.submit() {
+                on_submit(text);
             }
         }
         KeyCode::Backspace => app.delete_back(),
@@ -148,12 +153,24 @@ fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
     false
 }
 
-fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
-    use crossterm::event::{self, Event};
+async fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
+    use crossterm::event::{Event, EventStream};
     use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen};
     use crossterm::execute;
+    use futures::StreamExt;
     use ratatui::backend::CrosstermBackend;
     use ratatui::Terminal;
+
+    // El agente se construye antes de tocar la terminal: si falta la API key,
+    // se sale con un mensaje claro sin dejar la pantalla en raw mode.
+    let agent = match agent::build_agent() {
+        Ok(agent) => agent,
+        Err(err) => {
+            eprintln!("no se pudo iniciar el agente: {err}");
+            eprintln!("exportá DEEPSEEK_API_KEY y volvé a intentar");
+            return Ok(());
+        }
+    };
 
     // Hook de pánico encadenado: restaura la terminal antes de imprimir el
     // pánico, y luego delega en el hook anterior.
@@ -184,16 +201,34 @@ fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
     }
 
     let mut app = App::demo(lang, depth);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<agent::AgentEvent>();
+    let mut events = EventStream::new();
     let result = loop {
         terminal.draw(|f| app.render(f))?;
-        if event::poll(Duration::from_millis(120))? {
-            if let Event::Key(key) = event::read()? {
-                if handle_key(&mut app, key) {
-                    break Ok(());
+        tokio::select! {
+            maybe_event = events.next() => {
+                match maybe_event {
+                    Some(Ok(Event::Key(key))) => {
+                        let mut on_submit = |text: String| {
+                            let agent = agent.clone();
+                            let tx = tx.clone();
+                            tokio::spawn(agent::stream_prompt(agent, text, tx));
+                        };
+                        if handle_key_with(&mut app, key, &mut on_submit) {
+                            break Ok(());
+                        }
+                    }
+                    Some(Err(err)) => break Err(err),
+                    None => break Ok(()),
+                    _ => {}
+                }
+            }
+            maybe_agent = rx.recv() => {
+                if let Some(event) = maybe_agent {
+                    app.apply_agent_event(event);
                 }
             }
         }
-        app.tick = app.tick.wrapping_add(1);
     };
 
     terminal.show_cursor()?;
@@ -204,6 +239,10 @@ fn run_tui(lang: Lang, depth: Depth) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn handle_key(app: &mut App, key: KeyEvent) -> bool {
+        handle_key_with(app, key, &mut |_| {})
+    }
 
     fn key(c: char) -> KeyEvent { KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE) }
     fn ctrl(c: char) -> KeyEvent { KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL) }
@@ -269,6 +308,20 @@ mod tests {
         let f0 = app.focus;
         handle_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert_ne!(app.focus, f0);
+    }
+
+    #[test]
+    fn plain_enter_delivers_text_to_on_submit() {
+        let mut app = App::demo(Lang::Es, Depth::TrueColor);
+        app.input = "hola".into();
+        let mut sent = None;
+        let quit = handle_key_with(
+            &mut app,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            &mut |text| sent = Some(text),
+        );
+        assert!(!quit);
+        assert_eq!(sent.as_deref(), Some("hola"));
     }
 
     #[test]
