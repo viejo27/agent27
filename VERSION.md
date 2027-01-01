@@ -34,29 +34,35 @@ Lección: 1.0 es un compromiso de estabilidad que se declara cuando el producto 
 - `Cargo.toml` (`package.version`) es la versión canónica; la UI la lee con `env!("CARGO_PKG_VERSION")`.
 - `README.md` debe mostrar la misma versión (`Estado: vX.Y.Z`).
 - `CHANGELOG.md` registra qué entró en cada versión (formato Keep a Changelog).
-- Un tag `vX.Y.Z` marca lo publicado. Hoy no hay tags: se empieza a taggear en el próximo bump; opcionalmente se puede etiquetar el HEAD actual como `v0.2.1` si refleja lo publicado.
+- Un tag `vX.Y.Z` marca lo publicado. Al auditar se compara la versión de `Cargo.toml` con `git tag -l`: si la versión actual no tiene tag, corresponde recomendar el tag de línea base aunque no haya bump (con árbol limpio; si hay cambios sin commitear, primero commit y después tag). Hoy no hay ningún tag, así que la línea base pendiente es `v0.2.1`.
+- Los tags anotados (`git tag -a vX.Y.Z -m "vX.Y.Z"`) se publican explícitamente con `git push origin vX.Y.Z`: `git push` no publica tags y `--follow-tags` no cubre un tag sobre un commit ya pusheado.
 - El orden es: verificar (`cargo test`; capturas si cambia la UI) → bumpear versión y changelog → commit → tag → push del tag.
 
 ### Autonomía: el agente nunca versiona ni commitea solo
 
 - Por defecto el agente **solo recomienda**: no edita `Cargo.toml`, `CHANGELOG.md`, `VERSION.md` ni `README.md`, y no ejecuta `git commit`, `git tag` ni `git push`.
-- Siempre sugiere el mensaje de commit (`git commit -m "..."`), el tag y muestra los comandos exactos (versionado, commit, tag, push) para que los ejecute el usuario.
+- Siempre sugiere el mensaje de commit (`git commit -m "..."`), el tag y muestra los comandos exactos (versionado, commit, tag, push) para que los ejecute el usuario. El push del tag se muestra explícito: `git push origin vX.Y.Z`.
 - Si el usuario pide explícitamente aplicar el bump, el agente puede editar los archivos de versión; el commit y el tag los sigue ejecutando el usuario.
 
 ## Rúbrica de recomendación
 
 Al terminar cualquier tarea (o ante `/version`):
 
-1. Leer la versión actual en `Cargo.toml`, este documento y `CHANGELOG.md`.
+1. Leer la versión actual en `Cargo.toml`, este documento, `CHANGELOG.md` y los tags existentes (`git tag --sort=-v:refname`).
 2. Mirar los cambios desde el último tag (o desde el inicio si no hay tags), incluido el trabajo sin commitear: `git status --short`, `git log`, `git diff`.
 3. Clasificar el cambio de mayor nivel según la tabla anterior.
 4. Revisar el checklist: si el trabajo mueve un criterio, indicar cuál y con qué evidencia (test, captura, commit). Sin evidencia no se marca.
-5. Responder:
+5. Decidir el tag sugerido, que es independiente del bump:
+   - Versión actual de `Cargo.toml` sin tag → recomendar `v<versión actual>` como línea base, aunque la recomendación sea "sin bump". Con árbol sucio, primero el commit y después el tag.
+   - Con bump → recomendar el tag de la versión destino para después de aplicar el bump y commitear.
+   - Versión actual ya taggeada y sin bump → `ninguno`.
+6. Responder:
    - `Recomendación: <sin bump|patch|minor|major> → vX.Y.Z — <razón en una línea>.`
    - `Hito: <hito al que suma o próximo hito>.`
    - `Checklist: <IDs afectados o "sin cambios">.`
-   - `Commit sugerido: git commit -m "<mensaje>".`
-   - `Tag sugerido: <vX.Y.Z | ninguno>` y los comandos de release que ejecuta el usuario.
+   - `Commit sugerido: <git commit -m "...">` o `ninguno` si el árbol está limpio.
+   - `Tag sugerido: <vX.Y.Z | ninguno>` (aclarar si es línea base o release).
+   - `Comandos (los ejecutás vos):` con el bloque exacto, incluido `git push origin vX.Y.Z` cuando corresponda un tag.
 
 ## Mapa de hitos
 
