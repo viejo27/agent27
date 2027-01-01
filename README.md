@@ -29,6 +29,7 @@ Cada panel hace un trabajo distinto: nada se espeja entre conversación, activid
 
 - Documentación del sistema: [`DESIGN.md`](DESIGN.md).
 - Verdades del producto y supuestos: [`PRODUCT.md`](PRODUCT.md).
+- Versión, política de versionado y checklist 1.0: [`VERSION.md`](VERSION.md); historial de cambios: [`CHANGELOG.md`](CHANGELOG.md).
 - El contrato de la superficie principal (`.impeccable/surfaces/src-main-rs.md`), el sidecar (`.impeccable/design.json`) y las capturas de verificación (`.impeccable/review/`) viven bajo `.impeccable/`, que está en `.gitignore`: ajustá esa regla si querés versionarlos también.
 
 ## Requisitos

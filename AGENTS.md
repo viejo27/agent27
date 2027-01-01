@@ -10,6 +10,13 @@
 - Estado actual: shell visual multi-panel con **demo sintética** bilingüe; el loop real con `rig`, proveedor/modelo y persistencia aún no están conectados. `DESIGN.md` manda en lo visual; `PRODUCT.md` tiene contexto de producto (su sección `Evidence` quedó desactualizada: `src/main.rs` ya no es hello-world).
 - Sin CI, linter ni formatter configurados; la verificación es `cargo test` + capturas.
 
+## Versionado
+
+- La política, la rúbrica, los hitos y el checklist 1.0 viven en `VERSION.md`; el historial en `CHANGELOG.md`. `Cargo.toml` es la versión canónica (la UI la lee con `env!("CARGO_PKG_VERSION")`).
+- Al terminar cualquier tarea, consultá `VERSION.md` y recomendá el próximo bump (`sin bump`, `patch`, `minor`, `major`/`1.0.0`) con una línea de razón, el hito y los IDs del checklist afectados. Por defecto es solo una recomendación.
+- Nunca commitees, taggees ni cambies la versión por iniciativa propia: sugerí el mensaje (`git commit -m "..."`), el tag y mostrá los comandos exactos para que los ejecute el usuario. Si el usuario pide explícitamente aplicar el bump, podés editar los archivos de versión; el commit y el tag siguen siendo del usuario.
+- Procedimiento completo: skill `versioning` (`.opencode/skills/versioning/SKILL.md`) y comando `/version`.
+
 ## Comandos
 
 - `cargo test` — tests unitarios; no necesitan terminal (la lógica de `App` y `handle_key` es pura; los tests de render usan `TestBackend`).
